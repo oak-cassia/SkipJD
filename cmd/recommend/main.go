@@ -7,6 +7,11 @@
 // gemini-backed stages have never executed. It is the rule-based-only
 // counterpart to cmd/notify, which additionally ranks by LLM match score.
 //
+// Send-once: postings already recorded in user_notification_logs for the
+// user are dropped before matching, and successful sends are recorded
+// there. The log is shared with cmd/notify so neither command resends what
+// the other already delivered. Dry-run (no --send) does NOT record.
+//
 // Reads DB config from project root .env (DB_USER, DB_PASS, DB_HOST, DB_PORT,
 // DB_NAME). With --send it also requires SMTP_HOST, SMTP_PORT, SMTP_USER,
 // SMTP_PASS, MAIL_FROM, MAIL_TO and delivers to MAIL_TO.
@@ -57,12 +62,14 @@ func run(deadline time.Duration, source string, send bool, userID uint) error {
 		&model.User{},
 		&model.UserDutyPreference{},
 		&model.UserCompanyPreference{},
+		&model.UserNotificationLog{},
 	); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
 
 	crawlerRepo := repository.NewCrawlerRepository(db)
 	prefsRepo := repository.NewPreferencesRepository(db)
+	notifyLogRepo := repository.NewUserNotificationLogRepository(db)
 
 	var mailer *mailing.SMTPMailer
 	if send {
@@ -89,7 +96,7 @@ func run(deadline time.Duration, source string, send bool, userID uint) error {
 
 	var ok, empty, errs int
 	for _, uid := range targets {
-		n, err := recommendUser(ctx, crawlerRepo, prefsRepo, mailer, source, uid)
+		n, err := recommendUser(ctx, crawlerRepo, prefsRepo, notifyLogRepo, mailer, source, uid)
 		switch {
 		case err != nil:
 			errs++
@@ -108,12 +115,14 @@ func run(deadline time.Duration, source string, send bool, userID uint) error {
 }
 
 // recommendUser computes the rule-based digest for one user and either prints
-// it (nil mailer = dry-run) or emails it. Returns the number of postings in
-// the digest.
+// it (nil mailer = dry-run) or emails it. Postings already in the user's
+// notification log are skipped; only real sends are recorded back. Returns
+// the number of postings in the digest.
 func recommendUser(
 	ctx context.Context,
 	crawlerRepo *repository.CrawlerRepository,
 	prefsRepo *repository.PreferencesRepository,
+	notifyLogRepo *repository.UserNotificationLogRepository,
 	mailer *mailing.SMTPMailer,
 	source string,
 	userID uint,
@@ -141,8 +150,21 @@ func recommendUser(
 		return 0, fmt.Errorf("load candidates: %w", err)
 	}
 
-	matched := recommend.Match(candidates, companyNames, careerYears)
-	log.Printf("[user_id=%d] candidates=%d matched=%d", userID, len(candidates), len(matched))
+	sent, err := notifyLogRepo.GetSentPostingIDs(ctx, userID)
+	if err != nil {
+		return 0, fmt.Errorf("load sent log: %w", err)
+	}
+	fresh := make([]model.JobPosting, 0, len(candidates))
+	for i := range candidates {
+		if _, was := sent[candidates[i].ID]; was {
+			continue
+		}
+		fresh = append(fresh, candidates[i])
+	}
+
+	matched := recommend.Match(fresh, companyNames, careerYears)
+	log.Printf("[user_id=%d] candidates=%d already_sent=%d fresh=%d matched=%d",
+		userID, len(candidates), len(candidates)-len(fresh), len(fresh), len(matched))
 	if len(matched) == 0 {
 		return 0, nil
 	}
@@ -153,8 +175,18 @@ func recommendUser(
 		return len(matched), nil
 	}
 
-	if err := mailer.SendDigest(ctx, time.Now(), matched); err != nil {
+	sentAt := time.Now()
+	if err := mailer.SendDigest(ctx, sentAt, matched); err != nil {
 		return 0, fmt.Errorf("send mail: %w", err)
+	}
+	sentIDs := make([]uint, 0, len(matched))
+	for i := range matched {
+		sentIDs = append(sentIDs, matched[i].ID)
+	}
+	if err := notifyLogRepo.Record(ctx, userID, sentIDs, sentAt); err != nil {
+		// Mail was already sent — log loudly but keep batch going. Worst
+		// case the same postings reappear next run.
+		log.Printf("[user_id=%d] WARN record sent_log failed (mail was sent): %v", userID, err)
 	}
 	log.Printf("[user_id=%d] sent total=%d", userID, len(matched))
 	return len(matched), nil
