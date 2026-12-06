@@ -3,7 +3,6 @@ package main
 import (
 	"flag"
 	"fmt"
-	"io"
 	"log"
 	"os"
 	"time"
@@ -19,7 +18,6 @@ func runCrawl(args []string) error {
 	detailWorkers := fs.Int("detail-workers", 5, "number of concurrent detail worker routines")
 	httpTimeout := fs.Duration("http-timeout", 15*time.Second, "per-attempt HTTP timeout")
 	deadline := fs.Duration("deadline", 0, "max duration for the crawl batch (0 = no deadline)")
-	printJSON := fs.Bool("print-json", false, "write crawled posting list JSON to stdout")
 	noBackfill := fs.Bool("no-backfill", false, "skip backfilling recent postings with missing details")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -48,13 +46,7 @@ func runCrawl(args []string) error {
 	}
 	detailScraper.SetAttemptTimeout(*httpTimeout)
 
-	out := io.Discard
-	if *printJSON {
-		out = os.Stdout
-	}
-
 	c, err := crawler.NewCrawler(repo,
-		crawler.WithOutput(out),
 		crawler.WithProgressOutput(os.Stderr),
 		crawler.WithCollector(scraper.Scrape),
 		crawler.WithDetailCollector(detailScraper.Scrape),

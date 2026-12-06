@@ -11,7 +11,8 @@ import (
 func TestLoadReadsMailConfig(t *testing.T) {
 	setSMTPEnv(t)
 
-	cfg := LoadSMTPConfig()
+	cfg, err := LoadSMTPConfig()
+	require.NoError(t, err)
 
 	assert.Equal(t, "smtp.example.com", cfg.SMTPHost)
 	assert.Equal(t, 587, cfg.SMTPPort)
@@ -25,7 +26,8 @@ func TestLoadSMTPConfigWithFallbackToUsesProfileEmailWhenMailToUnset(t *testing.
 	setSMTPEnv(t)
 	t.Setenv("MAIL_TO", "")
 
-	cfg := LoadSMTPConfigWithFallbackTo("profile@example.com")
+	cfg, err := LoadSMTPConfigWithFallbackTo("profile@example.com")
+	require.NoError(t, err)
 
 	assert.Equal(t, "profile@example.com", cfg.MailTo)
 }
@@ -36,7 +38,8 @@ func TestLoadDatabaseConfigDefaultsToSQLite(t *testing.T) {
 	t.Setenv("DB_PATH", "")
 	t.Setenv("SKIPJD_HOME", tmpHome)
 
-	cfg := LoadDatabaseConfig()
+	cfg, err := LoadDatabaseConfig()
+	require.NoError(t, err)
 
 	assert.Equal(t, DBDriverSQLite, cfg.Driver)
 	assert.Equal(t, filepath.Join(tmpHome, defaultSQLiteFile), cfg.SQLitePath)
@@ -46,7 +49,8 @@ func TestLoadDatabaseConfigUsesExplicitSQLitePath(t *testing.T) {
 	t.Setenv("DB_DRIVER", "sqlite")
 	t.Setenv("DB_PATH", "/tmp/custom-skipjd.db")
 
-	cfg := LoadDatabaseConfig()
+	cfg, err := LoadDatabaseConfig()
+	require.NoError(t, err)
 
 	assert.Equal(t, DBDriverSQLite, cfg.Driver)
 	assert.Equal(t, "/tmp/custom-skipjd.db", cfg.SQLitePath)
@@ -55,7 +59,8 @@ func TestLoadDatabaseConfigUsesExplicitSQLitePath(t *testing.T) {
 func TestLoadDatabaseConfigSupportsMySQL(t *testing.T) {
 	setMySQLEnv(t)
 
-	cfg := LoadDatabaseConfig()
+	cfg, err := LoadDatabaseConfig()
+	require.NoError(t, err)
 
 	assert.Equal(t, DBDriverMySQL, cfg.Driver)
 	assert.Equal(t, "root", cfg.DBUser)
@@ -66,48 +71,43 @@ func TestLoadDatabaseConfigSupportsMySQL(t *testing.T) {
 	assert.False(t, cfg.RequireDBTLS)
 }
 
-func TestLoadDatabaseConfigPanicsOnUnknownDriver(t *testing.T) {
+func TestLoadDatabaseConfigRejectsUnknownDriver(t *testing.T) {
 	t.Setenv("DB_DRIVER", "postgres")
 
-	require.Panics(t, func() {
-		_ = LoadDatabaseConfig()
-	})
+	_, err := LoadDatabaseConfig()
+	require.Error(t, err)
 }
 
-func TestLoadPanicsWhenSMTPPortIsInvalid(t *testing.T) {
+func TestLoadRejectsInvalidSMTPPort(t *testing.T) {
 	setSMTPEnv(t)
 	t.Setenv("SMTP_PORT", "not-a-number")
 
-	require.Panics(t, func() {
-		_ = LoadSMTPConfig()
-	})
+	_, err := LoadSMTPConfig()
+	require.Error(t, err)
 }
 
-func TestLoadPanicsWhenSMTPPortIsNot587(t *testing.T) {
+func TestLoadRejectsNon587SMTPPort(t *testing.T) {
 	setSMTPEnv(t)
 	t.Setenv("SMTP_PORT", "465")
 
-	require.PanicsWithValue(t, "invalid env SMTP_PORT=\"465\": only 587 is supported", func() {
-		_ = LoadSMTPConfig()
-	})
+	_, err := LoadSMTPConfig()
+	require.EqualError(t, err, `invalid env SMTP_PORT="465": only 587 is supported`)
 }
 
-func TestLoadPanicsWhenMailToHasMultipleAddresses(t *testing.T) {
+func TestLoadRejectsMultipleMailToAddresses(t *testing.T) {
 	setSMTPEnv(t)
 	t.Setenv("MAIL_TO", "first@example.com,second@example.com")
 
-	require.Panics(t, func() {
-		_ = LoadSMTPConfig()
-	})
+	_, err := LoadSMTPConfig()
+	require.Error(t, err)
 }
 
-func TestLoadPanicsWhenSMTPHostIsMissing(t *testing.T) {
+func TestLoadRejectsMissingSMTPHost(t *testing.T) {
 	setSMTPEnv(t)
 	t.Setenv("SMTP_HOST", "")
 
-	require.PanicsWithValue(t, "missing required env: SMTP_HOST", func() {
-		_ = LoadSMTPConfig()
-	})
+	_, err := LoadSMTPConfig()
+	require.EqualError(t, err, "missing required env: SMTP_HOST")
 }
 
 func setMySQLEnv(t *testing.T) {

@@ -1,4 +1,5 @@
-// Package mailing renders and sends job-posting digest emails over SMTP with STARTTLS.
+// Package mailing renders and sends multipart HTML + plain-text job-posting
+// digest emails over SMTP with STARTTLS.
 package mailing
 
 import (
@@ -62,7 +63,7 @@ const (
 
 type sendMailFunc func(ctx context.Context, cfg SMTPConfig, to string, msg []byte) error
 
-// SMTPMailer delivers plain-text and multipart HTML digest emails via SMTP.
+// SMTPMailer delivers multipart HTML + plain-text digest emails via SMTP.
 type SMTPMailer struct {
 	config   SMTPConfig
 	sendMail sendMailFunc
@@ -77,15 +78,12 @@ func NewSMTPMailer(cfg SMTPConfig) *SMTPMailer {
 }
 
 // NewSMTPMailerFromEnv builds an SMTPMailer from SMTP_*/MAIL_* environment
-// variables, panicking when a required variable is missing or malformed.
-func NewSMTPMailerFromEnv() *SMTPMailer {
-	return NewSMTPMailerFromEnvWithFallback("")
-}
-
-// NewSMTPMailerFromEnvWithFallback builds an SMTPMailer from environment
 // variables, falling back to fallbackTo when MAIL_TO is unset.
-func NewSMTPMailerFromEnvWithFallback(fallbackTo string) *SMTPMailer {
-	envCfg := config.LoadSMTPConfigWithFallbackTo(fallbackTo)
+func NewSMTPMailerFromEnv(fallbackTo string) (*SMTPMailer, error) {
+	envCfg, err := config.LoadSMTPConfigWithFallbackTo(fallbackTo)
+	if err != nil {
+		return nil, fmt.Errorf("load smtp config: %w", err)
+	}
 	return NewSMTPMailer(SMTPConfig{
 		Host: envCfg.SMTPHost,
 		Port: envCfg.SMTPPort,
@@ -93,37 +91,12 @@ func NewSMTPMailerFromEnvWithFallback(fallbackTo string) *SMTPMailer {
 		Pass: envCfg.SMTPPass,
 		From: envCfg.MailFrom,
 		To:   envCfg.MailTo,
-	})
+	}), nil
 }
 
 // DefaultTo returns the configured fallback recipient address.
 func (m *SMTPMailer) DefaultTo() string {
 	return m.config.To
-}
-
-// SendDigest sends a plain-text, score-free digest email to the default recipient.
-func (m *SMTPMailer) SendDigest(ctx context.Context, runAt time.Time, postings []model.JobPosting) error {
-	if len(postings) == 0 {
-		return nil
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	subject := fmt.Sprintf("SkipJD Digest %s (%d new postings)", runAt.Format(time.RFC3339), len(postings))
-	body := BuildDigestBody(postings)
-
-	message := strings.Join([]string{
-		"From: " + m.config.From,
-		"To: " + m.config.To,
-		"Subject: " + subject,
-		"MIME-Version: 1.0",
-		"Content-Type: text/plain; charset=UTF-8",
-		"",
-		body,
-	}, "\r\n")
-
-	return m.sendMail(ctx, m.config, m.config.To, []byte(message))
 }
 
 // SendEvalDigest sends a multipart/alternative (plain-text + HTML) digest email
@@ -154,25 +127,6 @@ func (m *SMTPMailer) SendEvalDigest(ctx context.Context, to string, runAt time.T
 	}
 
 	return m.sendMail(ctx, m.config, to, msg)
-}
-
-// BuildDigestBody renders a plain, score-free digest of postings.
-func BuildDigestBody(postings []model.JobPosting) string {
-	var b strings.Builder
-	for i := range postings {
-		posting := &postings[i]
-		_, _ = fmt.Fprintf(&b, "[%d]\n", i+1)
-		_, _ = fmt.Fprintf(&b, "제목: %s\n", posting.Title)
-		_, _ = fmt.Fprintf(&b, "회사: %s\n", posting.Company)
-		_, _ = fmt.Fprintf(&b, "마감일: %s\n", posting.ClosingDate)
-		_, _ = fmt.Fprintf(&b, "링크: %s\n", posting.URL)
-
-		if i < len(postings)-1 {
-			b.WriteString("\n")
-		}
-	}
-
-	return b.String()
 }
 
 func buildMultipartAlternative(from, to, subject, textBody, htmlBody string) ([]byte, error) {

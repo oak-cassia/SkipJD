@@ -72,7 +72,7 @@ func ExpandPath(raw string) (string, error) {
 // LoadDatabaseConfig reads database configuration from environment variables.
 // When DB_DRIVER is unset or "sqlite", it uses a local SQLite database at
 // DB_PATH (defaulting to ~/.skipjd/skipjd.db). Set DB_DRIVER=mysql to use MySQL.
-func LoadDatabaseConfig() DatabaseConfig {
+func LoadDatabaseConfig() (DatabaseConfig, error) {
 	driver := strings.ToLower(strings.TrimSpace(os.Getenv("DB_DRIVER")))
 	if driver == "" {
 		driver = DBDriverSQLite
@@ -80,62 +80,121 @@ func LoadDatabaseConfig() DatabaseConfig {
 
 	switch driver {
 	case DBDriverSQLite:
-		sqlitePath := strings.TrimSpace(os.Getenv("DB_PATH"))
-		if sqlitePath == "" {
-			var err error
-			sqlitePath, err = DefaultSQLitePath()
-			if err != nil {
-				panic("resolve default sqlite path: " + err.Error())
-			}
-		} else {
-			expanded, err := expandTilde(sqlitePath)
-			if err != nil {
-				panic("expand DB_PATH: " + err.Error())
-			}
-			sqlitePath = expanded
+		sqlitePath, err := resolveSQLitePath()
+		if err != nil {
+			return DatabaseConfig{}, err
 		}
 		return DatabaseConfig{
 			Driver:     DBDriverSQLite,
 			SQLitePath: sqlitePath,
-		}
+		}, nil
 	case DBDriverMySQL:
-		return DatabaseConfig{
-			Driver:       DBDriverMySQL,
-			DBUser:       getEnv("DB_USER"),
-			DBPass:       getEnv("DB_PASS"),
-			DBHost:       getEnv("DB_HOST"),
-			DBPort:       getEnv("DB_PORT"),
-			DBName:       getEnv("DB_NAME"),
-			RequireDBTLS: getParseEnvOrDefault("REQUIRE_DB_TLS", false, strconv.ParseBool),
-		}
+		return loadMySQLConfig()
 	default:
-		panic(fmt.Sprintf("invalid env DB_DRIVER=%q: supported values are %q, %q", driver, DBDriverSQLite, DBDriverMySQL))
+		return DatabaseConfig{}, fmt.Errorf("invalid env DB_DRIVER=%q: supported values are %q, %q", driver, DBDriverSQLite, DBDriverMySQL)
 	}
 }
 
+func resolveSQLitePath() (string, error) {
+	sqlitePath := strings.TrimSpace(os.Getenv("DB_PATH"))
+	if sqlitePath == "" {
+		path, err := DefaultSQLitePath()
+		if err != nil {
+			return "", fmt.Errorf("resolve default sqlite path: %w", err)
+		}
+		return path, nil
+	}
+	expanded, err := expandTilde(sqlitePath)
+	if err != nil {
+		return "", fmt.Errorf("expand DB_PATH: %w", err)
+	}
+	return expanded, nil
+}
+
+func loadMySQLConfig() (DatabaseConfig, error) {
+	dbUser, err := getEnv("DB_USER")
+	if err != nil {
+		return DatabaseConfig{}, err
+	}
+	dbPass, err := getEnv("DB_PASS")
+	if err != nil {
+		return DatabaseConfig{}, err
+	}
+	dbHost, err := getEnv("DB_HOST")
+	if err != nil {
+		return DatabaseConfig{}, err
+	}
+	dbPort, err := getEnv("DB_PORT")
+	if err != nil {
+		return DatabaseConfig{}, err
+	}
+	dbName, err := getEnv("DB_NAME")
+	if err != nil {
+		return DatabaseConfig{}, err
+	}
+	requireTLS, err := getParseEnvOrDefault("REQUIRE_DB_TLS", false, strconv.ParseBool)
+	if err != nil {
+		return DatabaseConfig{}, err
+	}
+
+	return DatabaseConfig{
+		Driver:       DBDriverMySQL,
+		DBUser:       dbUser,
+		DBPass:       dbPass,
+		DBHost:       dbHost,
+		DBPort:       dbPort,
+		DBName:       dbName,
+		RequireDBTLS: requireTLS,
+	}, nil
+}
+
 // LoadSMTPConfig reads SMTP settings from environment variables, requiring MAIL_TO.
-func LoadSMTPConfig() SMTPConfig {
+func LoadSMTPConfig() (SMTPConfig, error) {
 	return LoadSMTPConfigWithFallbackTo("")
 }
 
 // LoadSMTPConfigWithFallbackTo reads SMTP settings from environment variables.
 // When MAIL_TO is unset and fallbackTo is non-empty, fallbackTo is validated and used.
-func LoadSMTPConfigWithFallbackTo(fallbackTo string) SMTPConfig {
-	mailTo := strings.TrimSpace(os.Getenv("MAIL_TO"))
-	if mailTo == "" && strings.TrimSpace(fallbackTo) != "" {
-		mailTo = validateSingleAddress("profile.email", fallbackTo)
+func LoadSMTPConfigWithFallbackTo(fallbackTo string) (SMTPConfig, error) {
+	host, err := getEnv("SMTP_HOST")
+	if err != nil {
+		return SMTPConfig{}, err
+	}
+	port, err := getSMTPPort()
+	if err != nil {
+		return SMTPConfig{}, err
+	}
+	user, err := getEnv("SMTP_USER")
+	if err != nil {
+		return SMTPConfig{}, err
+	}
+	pass, err := getEnv("SMTP_PASS")
+	if err != nil {
+		return SMTPConfig{}, err
+	}
+	mailFrom, err := getSingleAddressEnv("MAIL_FROM")
+	if err != nil {
+		return SMTPConfig{}, err
+	}
+
+	var mailTo string
+	if strings.TrimSpace(os.Getenv("MAIL_TO")) == "" && strings.TrimSpace(fallbackTo) != "" {
+		mailTo, err = validateSingleAddress("profile.email", fallbackTo)
 	} else {
-		mailTo = getSingleAddressEnv("MAIL_TO")
+		mailTo, err = getSingleAddressEnv("MAIL_TO")
+	}
+	if err != nil {
+		return SMTPConfig{}, err
 	}
 
 	return SMTPConfig{
-		SMTPHost: getEnv("SMTP_HOST"),
-		SMTPPort: getSMTPPort(),
-		SMTPUser: getEnv("SMTP_USER"),
-		SMTPPass: getEnv("SMTP_PASS"),
-		MailFrom: getSingleAddressEnv("MAIL_FROM"),
+		SMTPHost: host,
+		SMTPPort: port,
+		SMTPUser: user,
+		SMTPPass: pass,
+		MailFrom: mailFrom,
 		MailTo:   mailTo,
-	}
+	}, nil
 }
 
 func expandTilde(raw string) (string, error) {
@@ -155,64 +214,72 @@ func expandTilde(raw string) (string, error) {
 	return raw, nil
 }
 
-func getSMTPPort() int {
-	port := getParseEnv("SMTP_PORT", strconv.Atoi)
+func getSMTPPort() (int, error) {
+	port, err := getParseEnv("SMTP_PORT", strconv.Atoi)
+	if err != nil {
+		return 0, err
+	}
 	if port != requiredSMTPPort {
-		panic(fmt.Sprintf("invalid env SMTP_PORT=%q: only %d is supported", strconv.Itoa(port), requiredSMTPPort))
+		return 0, fmt.Errorf("invalid env SMTP_PORT=%q: only %d is supported", strconv.Itoa(port), requiredSMTPPort)
 	}
-	return port
+	return port, nil
 }
 
-func getEnv(key string) string {
+func getEnv(key string) (string, error) {
 	v := os.Getenv(key)
 	if v == "" {
-		panic("missing required env: " + key)
+		return "", fmt.Errorf("missing required env: %s", key)
 	}
-	return v
+	return v, nil
 }
 
-func getParseEnv[T any](key string, parse func(string) (T, error)) T {
-	v := getEnv(key)
-
+func getParseEnv[T any](key string, parse func(string) (T, error)) (T, error) {
+	var zero T
+	v, err := getEnv(key)
+	if err != nil {
+		return zero, err
+	}
 	parsed, err := parse(v)
 	if err != nil {
-		panic(fmt.Sprintf("invalid env %s=%q: %v", key, v, err))
+		return zero, fmt.Errorf("invalid env %s=%q: %w", key, v, err)
 	}
-
-	return parsed
+	return parsed, nil
 }
 
-func getParseEnvOrDefault[T any](key string, defaultValue T, parse func(string) (T, error)) T {
+func getParseEnvOrDefault[T any](key string, defaultValue T, parse func(string) (T, error)) (T, error) {
 	v := os.Getenv(key)
 	if v == "" {
-		return defaultValue
+		return defaultValue, nil
 	}
-
 	parsed, err := parse(v)
 	if err != nil {
-		panic(fmt.Sprintf("invalid env %s=%q: %v", key, v, err))
+		var zero T
+		return zero, fmt.Errorf("invalid env %s=%q: %w", key, v, err)
 	}
-
-	return parsed
+	return parsed, nil
 }
 
-func getSingleAddressEnv(key string) string {
-	return validateSingleAddress("env "+key, getEnv(key))
+func getSingleAddressEnv(key string) (string, error) {
+	raw, err := getEnv(key)
+	if err != nil {
+		return "", err
+	}
+	return validateSingleAddress("env "+key, raw)
 }
 
-func validateSingleAddress(source, raw string) string {
+func validateSingleAddress(source, raw string) (string, error) {
 	v := strings.TrimSpace(raw)
 	if strings.Contains(v, ",") {
-		panic(fmt.Sprintf("invalid %s=%q: only one email address is allowed", source, v))
+		return "", fmt.Errorf("invalid %s=%q: only one email address is allowed", source, v)
 	}
 
 	addr, err := mail.ParseAddress(v)
 	if err != nil {
-		panic(fmt.Sprintf("invalid %s=%q: %v", source, v, err))
+		return "", fmt.Errorf("invalid %s=%q: %w", source, v, err)
 	}
 	if addr.Address != v {
-		panic(fmt.Sprintf("invalid %s=%q: plain email address required", source, v))
+		return "", fmt.Errorf("invalid %s=%q: plain email address required", source, v)
 	}
 
-	return v
+	return v, nil
 }

@@ -16,7 +16,7 @@ type crawlRunRepository interface {
 	UpsertJobPostings(ctx context.Context, postings []model.JobPosting, dutyCodesBySourceKey map[string][]int) error
 	GetJobPostingIDsBySourceKeys(ctx context.Context, source string, sourceKeys []string) (map[string]uint, error)
 	ListRecentPostingsMissingDetail(ctx context.Context, source string, since time.Time, limit int) ([]model.JobPosting, error)
-	UpsertJobPostingBodyHTML(ctx context.Context, jobPostingID uint, text string, readyForLLM bool) error
+	UpsertJobPostingBody(ctx context.Context, jobPostingID uint, text string) error
 	ReplaceJobPostingImages(ctx context.Context, jobPostingID uint, urls []string) error
 }
 
@@ -79,9 +79,7 @@ func (c *Crawler) persistPostingDetails(
 		detail := detailBySourceKey[sourceKey]
 
 		if detail.TextContent != "" {
-			// Without a separate OCR worker, HTML text is immediately ready
-			// for 1-Pass multimodal evaluation alongside any attached images.
-			if err := c.crawlerRepository.UpsertJobPostingBodyHTML(ctx, id, detail.TextContent, true); err != nil {
+			if err := c.crawlerRepository.UpsertJobPostingBody(ctx, id, detail.TextContent); err != nil {
 				return fmt.Errorf("upsert body for %s: %w", sourceKey, err)
 			}
 		}

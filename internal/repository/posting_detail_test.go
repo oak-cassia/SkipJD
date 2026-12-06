@@ -29,7 +29,7 @@ func TestBatchPostingDetailLookups(t *testing.T) {
 
 	require.NoError(t, repo.UpsertJobPostings(ctx, []model.JobPosting{
 		{
-			Source:      "browser_agent",
+			Source:      "gamejob",
 			SourceKey:   "k1",
 			Title:       "Client Dev",
 			Company:     "Krafton",
@@ -39,7 +39,7 @@ func TestBatchPostingDetailLookups(t *testing.T) {
 			LastSeenAt:  now,
 		},
 		{
-			Source:      "browser_agent",
+			Source:      "gamejob",
 			SourceKey:   "k2",
 			Title:       "Server Dev",
 			Company:     "Nexon",
@@ -53,11 +53,11 @@ func TestBatchPostingDetailLookups(t *testing.T) {
 		"k2": {3},
 	}))
 
-	idsByKey, err := repo.GetJobPostingIDsBySourceKeys(ctx, "browser_agent", []string{"k1", "k2"})
+	idsByKey, err := repo.GetJobPostingIDsBySourceKeys(ctx, "gamejob", []string{"k1", "k2"})
 	require.NoError(t, err)
 	id1, id2 := idsByKey["k1"], idsByKey["k2"]
 
-	require.NoError(t, repo.UpsertJobPostingBodyHTML(ctx, id1, "본문 1", true))
+	require.NoError(t, repo.UpsertJobPostingBody(ctx, id1, "본문 1"))
 	require.NoError(t, repo.ReplaceJobPostingImages(ctx, id1, []string{"https://img.gamejob.co.kr/1.png", "https://img.gamejob.co.kr/2.png"}))
 	require.NoError(t, repo.ReplaceJobPostingImages(ctx, id2, []string{"https://img.gamejob.co.kr/3.png"}))
 
@@ -86,7 +86,7 @@ func TestBatchPostingDetailLookups(t *testing.T) {
 	// Add a third posting with neither body nor images; verify backfill query finds only it.
 	require.NoError(t, repo.UpsertJobPostings(ctx, []model.JobPosting{
 		{
-			Source:      "browser_agent",
+			Source:      "gamejob",
 			SourceKey:   "k3",
 			Title:       "Missing Detail Posting",
 			Company:     "Indie",
@@ -97,7 +97,7 @@ func TestBatchPostingDetailLookups(t *testing.T) {
 		},
 	}, map[string][]int{"k3": {1}}))
 
-	missing, err := repo.ListRecentPostingsMissingDetail(ctx, "browser_agent", now.AddDate(0, 0, -7), 10)
+	missing, err := repo.ListRecentPostingsMissingDetail(ctx, "gamejob", now.AddDate(0, 0, -7), 10)
 	require.NoError(t, err)
 	require.Len(t, missing, 1)
 	assert.Equal(t, "k3", missing[0].SourceKey)

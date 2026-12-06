@@ -15,7 +15,6 @@ import (
 	"skipjd/internal/cmdutil"
 	"skipjd/internal/config"
 	"skipjd/internal/eval"
-	"skipjd/internal/filter"
 	"skipjd/internal/gamejob"
 	"skipjd/internal/media"
 	"skipjd/internal/profile"
@@ -61,29 +60,11 @@ func runPending(args []string) error {
 	crawlerRepo := repository.NewCrawlerRepository(db)
 	notifyLogRepo := repository.NewUserNotificationLogRepository(db)
 
-	candidates, err := crawlerRepo.ListCandidateJobPostings(ctx, *source, prof.DutyCodes)
-	if err != nil {
-		return fmt.Errorf("list candidates: %w", err)
-	}
-
-	unsent, err := notifyLogRepo.FilterUnsentPostings(ctx, defaultLocalUserID, candidates)
-	if err != nil {
-		return fmt.Errorf("filter unsent: %w", err)
-	}
-
 	now := time.Now()
-	filtered := filter.Apply(unsent, filter.Options{
-		PreferredCompanies:      prof.PreferredCompanies,
-		ExcludedCompanies:       prof.ExcludedCompanies,
-		ExcludedKeywords:        prof.ExcludedKeywords,
-		AllowedLocations:        prof.AllowedLocations,
-		ExcludedEmploymentTypes: prof.ExcludedEmploymentTypes,
-		ExcludeEntryOnly:        prof.ExcludeEntryOnly,
-		ExperienceYears:         prof.ExperienceYears,
-		CareerSlack:             prof.EffectiveCareerSlack(),
-		MaxStaleDays:            prof.EffectiveMaxStaleDays(),
-		Now:                     now,
-	})
+	filtered, err := loadFilteredCandidates(ctx, crawlerRepo, notifyLogRepo, *source, prof, now)
+	if err != nil {
+		return err
+	}
 
 	if *limit > 0 && len(filtered) > *limit {
 		filtered = filtered[:*limit]

@@ -13,6 +13,7 @@ import (
 	"skipjd/internal/eval"
 	"skipjd/internal/gamejob"
 	"skipjd/internal/mailing"
+	"skipjd/internal/media"
 	"skipjd/internal/model"
 	"skipjd/internal/profile"
 	"skipjd/internal/repository"
@@ -131,10 +132,12 @@ func runNotify(args []string) error {
 		return nil
 	}
 
-	var mailer *mailing.SMTPMailer
 	recipient := prof.Email
 	if totalToSend > 0 {
-		mailer = mailing.NewSMTPMailerFromEnvWithFallback(prof.Email)
+		mailer, mailErr := mailing.NewSMTPMailerFromEnv(prof.Email)
+		if mailErr != nil {
+			return mailErr
+		}
 		if recipient == "" {
 			recipient = mailer.DefaultTo()
 		}
@@ -147,17 +150,35 @@ func runNotify(args []string) error {
 	if ensureErr := notifyLogRepo.EnsureUser(ctx, defaultLocalUserID, recipient); ensureErr != nil {
 		log.Printf("WARN ensure local user failed: %v", ensureErr)
 	}
+	processedIDs := make([]uint, 0, len(sentIDs)+len(skippedIDs))
 	if len(sentIDs) > 0 {
 		if recErr := notifyLogRepo.RecordWithStatus(ctx, defaultLocalUserID, sentIDs, model.NotificationStatusSent, now); recErr != nil {
 			log.Printf("WARN record sent_log failed (mail was sent): %v", recErr)
 		}
+		processedIDs = append(processedIDs, sentIDs...)
 	}
 	if !*noMarkSkipped && len(skippedIDs) > 0 {
 		if recErr := notifyLogRepo.RecordWithStatus(ctx, defaultLocalUserID, skippedIDs, model.NotificationStatusSkipped, now); recErr != nil {
 			log.Printf("WARN record skipped_log failed: %v", recErr)
 		}
+		processedIDs = append(processedIDs, skippedIDs...)
 	}
+	cleanupImageCache(processedIDs, now)
 	return nil
+}
+
+func cleanupImageCache(processedIDs []uint, now time.Time) {
+	cacheDir, err := resolveImageCacheDir("")
+	if err != nil {
+		return
+	}
+	removed := media.RemovePostingCache(cacheDir, processedIDs)
+	if stats, pruneErr := media.PruneCache(cacheDir, nil, 30*24*time.Hour, now, false); pruneErr == nil {
+		removed += stats.Removed
+	}
+	if removed > 0 {
+		log.Printf("cleaned up %d cached image(s)", removed)
+	}
 }
 
 func buildEvalSections(

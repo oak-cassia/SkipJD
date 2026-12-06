@@ -22,8 +22,7 @@ type collectFunc func(ctx context.Context, opts gamejob.ScrapeOptions) ([]gamejo
 type detailCollectFunc func(ctx context.Context, postingURL string) (gamejob.DetailContent, error)
 
 type Crawler struct {
-	out               io.Writer
-	progressOut       io.Writer
+	progressOut io.Writer
 
 	crawlerRepository crawlRunRepository
 	collect           collectFunc
@@ -33,14 +32,6 @@ type Crawler struct {
 }
 
 type Option func(*Crawler)
-
-func WithOutput(out io.Writer) Option {
-	return func(c *Crawler) {
-		if out != nil {
-			c.out = out
-		}
-	}
-}
 
 // WithCollector injects the listing collector (typically gamejob ClientScraper.Scrape).
 func WithCollector(collect collectFunc) Option {
@@ -96,7 +87,6 @@ func newCrawler(
 	}
 
 	c := &Crawler{
-		out:               io.Discard,
 		progressOut:       io.Discard,
 		crawlerRepository: crawlerRepository,
 		collect:           collect,
@@ -117,7 +107,6 @@ func NewCrawler(crawlerRepository *repository.CrawlerRepository, opts ...Option)
 	}
 
 	c := &Crawler{
-		out:               io.Discard,
 		progressOut:       io.Discard,
 		crawlerRepository: crawlerRepository,
 		detailWorkerCount: 5,
@@ -170,10 +159,6 @@ func (c *Crawler) Run(ctx context.Context) error {
 	}
 	detailBySourceKey := c.enrichWithDetail(ctx, postings)
 	finishedAt := c.now().Local()
-	outputText, err := Encode(postings, dutyCodesBySourceKey)
-	if err != nil {
-		return fmt.Errorf("encode collected postings: %w", err)
-	}
 	if _, err := fmt.Fprintf(
 		c.progressWriter(),
 		"parsed_postings=%d new_postings=%d updated_postings=%d enriched_postings=%d\n",
@@ -186,10 +171,6 @@ func (c *Crawler) Run(ctx context.Context) error {
 	}
 	if _, err := fmt.Fprintln(c.progressWriter(), "crawler run persisted successfully"); err != nil {
 		return fmt.Errorf("write progress output: %w", err)
-	}
-
-	if _, err := io.WriteString(c.out, outputText); err != nil {
-		return fmt.Errorf("write crawl output: %w", err)
 	}
 
 	return nil

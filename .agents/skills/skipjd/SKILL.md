@@ -93,7 +93,7 @@ skipjd pending --download-images --format json --limit 30
   ```sh
   skipjd notify --eval-file /tmp/skipjd-eval.json --dry-run
   ```
-- 발송 완료 후 임시 파일(`/tmp/skipjd-eval.json`)을 정리하고, 필요 시 `skipjd prune`으로 처리 완료된 공고의 캐시 이미지를 정리합니다.
+- 발송 완료 후 임시 파일(`/tmp/skipjd-eval.json`)만 정리합니다(처리된 공고의 캐시 이미지는 `skipjd notify`가 자동 정리합니다).
 
 ### 7단계: 사용자 브리핑
 

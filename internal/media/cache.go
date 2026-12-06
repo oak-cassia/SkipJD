@@ -38,6 +38,23 @@ func ListCachedPaths(cacheDir string, postingID uint) []string {
 	return out
 }
 
+// RemovePostingCache removes cached image files for the given posting IDs.
+// Missing directories or files are ignored. Returns the number of deleted files.
+func RemovePostingCache(cacheDir string, postingIDs []uint) int {
+	if cacheDir == "" || len(postingIDs) == 0 {
+		return 0
+	}
+	removed := 0
+	for _, id := range postingIDs {
+		for _, p := range ListCachedPaths(cacheDir, id) {
+			if err := os.Remove(p); err == nil {
+				removed++
+			}
+		}
+	}
+	return removed
+}
+
 // PruneCache deletes cached image files whose posting ID is present in
 // processedIDs or whose modification time is older than maxAge relative to now.
 // When dryRun is true, no files are removed but PruneStats still reports what

@@ -76,7 +76,7 @@ func TestCLIInitPendingNotifyDryRunAndMarkSeenFlow(t *testing.T) {
 	idsByKey, err := repo.GetJobPostingIDsBySourceKeys(ctx, gamejob.SourceName, []string{"gi/1", "gi/2"})
 	require.NoError(t, err)
 	id1 := idsByKey["gi/1"]
-	require.NoError(t, repo.UpsertJobPostingBodyHTML(ctx, id1, "Unity C# 클라이언트 개발자 모집", true))
+	require.NoError(t, repo.UpsertJobPostingBody(ctx, id1, "Unity C# 클라이언트 개발자 모집"))
 	require.NoError(t, repo.ReplaceJobPostingImages(ctx, id1, []string{"https://imgs.gamejob.co.kr/poster.png"}))
 
 	// 3. pending filters out gi/2 (12y > 3+3) and emits gi/1 with body + image URL.
@@ -141,13 +141,14 @@ func TestCLIInitPendingNotifyDryRunAndMarkSeenFlow(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(htmlBytes), "Unity Client Developer")
 
-	// 5. mark-seen removes id1 from future pending output, and prune cleans its cached image.
+	// 5. mark-seen removes id1 from future pending output and auto-cleans its cached image.
 	cacheDir := filepath.Join(homeDir, "cache", "images")
 	require.NoError(t, os.MkdirAll(cacheDir, 0o755))
 	cachedImg := filepath.Join(cacheDir, strconv.FormatUint(uint64(id1), 10)+"_0.png")
 	require.NoError(t, os.WriteFile(cachedImg, []byte("png"), 0o600))
 
 	require.NoError(t, dispatch([]string{"mark-seen", strconv.FormatUint(uint64(id1), 10)}))
+	assert.NoFileExists(t, cachedImg, "mark-seen should auto-clean cached images for processed postings")
 
 	outBytes2 := captureStdout(t, func() {
 		require.NoError(t, dispatch([]string{"pending", "--format", "json"}))
@@ -155,12 +156,6 @@ func TestCLIInitPendingNotifyDryRunAndMarkSeenFlow(t *testing.T) {
 	var pendingOut2 eval.PendingOutput
 	require.NoError(t, json.Unmarshal(outBytes2, &pendingOut2))
 	assert.Equal(t, 0, pendingOut2.Total)
-
-	pruneOut := captureStdout(t, func() {
-		require.NoError(t, dispatch([]string{"prune"}))
-	})
-	assert.Contains(t, string(pruneOut), "removed=1")
-	assert.NoFileExists(t, cachedImg)
 }
 
 func captureStdout(t *testing.T, fn func()) []byte {

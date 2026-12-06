@@ -80,12 +80,11 @@ skipjd show 42
 # 3) 평가 결과 JSON으로 메일 미리보기 (발송·로그 기록 안 함)
 skipjd notify --eval-file eval.json --dry-run --html-out /tmp/preview.html
 
-# 4) 실제 HTML 이메일 발송 + sent/skipped 이력 기록
+# 4) 실제 HTML 이메일 발송 + sent/skipped 이력 기록 + 캐시 이미지 자동 정리
 skipjd notify --eval-file eval.json
 
-# (선택) 메일 없이 특정 공고 ID만 열람 완료 처리 / 처리 완료·만료 이미지 캐시 정리
+# (선택) 메일 없이 특정 공고 ID만 열람 완료 처리 (캐시 이미지도 자동 정리)
 skipjd mark-seen 101 102
-skipjd prune
 
 # (선택) 매일 아침 08:30 자동 크롤링용 macOS launchd plist 생성
 skipjd schedule --hour 8 --minute 30 --out ~/Library/LaunchAgents/com.skipjd.crawl.plist
@@ -102,7 +101,7 @@ skipjd schedule --hour 8 --minute 30 --out ~/Library/LaunchAgents/com.skipjd.cra
 
 ```
 cmd/
-  skipjd/          단일 통합 CLI (init, crawl, pending, notify, mark-seen, status, show, prune, schedule)
+  skipjd/          단일 통합 CLI (init, crawl, pending, notify, mark-seen, status, show, schedule)
 .agents/skills/
   skipjd/          1-Pass 멀티모달 에이전트 스킬 (SKILL.md)
 internal/

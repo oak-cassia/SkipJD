@@ -24,14 +24,6 @@ func (r *CrawlerRepository) CreateCrawlRun(ctx context.Context, crawlRun *model.
 	return r.db.WithContext(ctx).Create(crawlRun).Error
 }
 
-func (r *CrawlerRepository) FinishCrawlRun(ctx context.Context, id uint, finishedAt time.Time) error {
-	return r.db.WithContext(ctx).
-		Model(&model.CrawlRun{}).
-		Where("id = ?", id).
-		Update("finished_at", finishedAt).
-		Error
-}
-
 func (r *CrawlerRepository) GetLatestFinishedAtBySource(ctx context.Context, source string) (*time.Time, error) {
 	var crawlRun model.CrawlRun
 	err := r.db.WithContext(ctx).

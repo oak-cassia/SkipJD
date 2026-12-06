@@ -21,12 +21,12 @@ func TestGetLatestFinishedAtBySourceReturnsNewestRunForSource(t *testing.T) {
 	newer := older.Add(24 * time.Hour)
 
 	require.NoError(t, repo.CreateCrawlRun(ctx, &model.CrawlRun{
-		Source:     "browser_agent",
+		Source:     "gamejob",
 		StartedAt:  older.Add(-10 * time.Minute),
 		FinishedAt: older,
 	}))
 	require.NoError(t, repo.CreateCrawlRun(ctx, &model.CrawlRun{
-		Source:     "browser_agent",
+		Source:     "gamejob",
 		StartedAt:  newer.Add(-10 * time.Minute),
 		FinishedAt: newer,
 	}))
@@ -36,7 +36,7 @@ func TestGetLatestFinishedAtBySourceReturnsNewestRunForSource(t *testing.T) {
 		FinishedAt: newer.Add(24 * time.Hour),
 	}))
 
-	finishedAt, err := repo.GetLatestFinishedAtBySource(ctx, "browser_agent")
+	finishedAt, err := repo.GetLatestFinishedAtBySource(ctx, "gamejob")
 	require.NoError(t, err)
 	require.NotNil(t, finishedAt)
 	assert.True(t, finishedAt.Equal(newer))
@@ -45,7 +45,7 @@ func TestGetLatestFinishedAtBySourceReturnsNewestRunForSource(t *testing.T) {
 func TestGetLatestFinishedAtBySourceReturnsNilWhenMissing(t *testing.T) {
 	repo := NewCrawlerRepository(newCrawlerTestDB(t))
 
-	finishedAt, err := repo.GetLatestFinishedAtBySource(context.Background(), "browser_agent")
+	finishedAt, err := repo.GetLatestFinishedAtBySource(context.Background(), "gamejob")
 	require.NoError(t, err)
 	assert.Nil(t, finishedAt)
 }
@@ -59,7 +59,7 @@ func TestUpsertJobPostingsUpdatesExistingPosting(t *testing.T) {
 
 	require.NoError(t, repo.UpsertJobPostings(ctx, []model.JobPosting{
 		{
-			Source:             "browser_agent",
+			Source:             "gamejob",
 			SourceKey:          "jobs/example/123",
 			Title:              "Backend Engineer",
 			Company:            "Krafton",
@@ -77,7 +77,7 @@ func TestUpsertJobPostingsUpdatesExistingPosting(t *testing.T) {
 
 	require.NoError(t, repo.UpsertJobPostings(ctx, []model.JobPosting{
 		{
-			Source:      "browser_agent",
+			Source:      "gamejob",
 			SourceKey:   "jobs/example/123",
 			Title:       "Senior Backend Engineer",
 			Company:     "Krafton",
@@ -108,7 +108,7 @@ func TestGetExistingSourceKeysReturnsOnlyMatchedKeys(t *testing.T) {
 
 	require.NoError(t, repo.UpsertJobPostings(ctx, []model.JobPosting{
 		{
-			Source:      "browser_agent",
+			Source:      "gamejob",
 			SourceKey:   "jobs/example/1",
 			Title:       "Backend Engineer",
 			Company:     "Krafton",
@@ -118,7 +118,7 @@ func TestGetExistingSourceKeysReturnsOnlyMatchedKeys(t *testing.T) {
 			LastSeenAt:  seenAt,
 		},
 		{
-			Source:      "browser_agent",
+			Source:      "gamejob",
 			SourceKey:   "jobs/example/2",
 			Title:       "AI Engineer",
 			Company:     "Krafton",
@@ -143,7 +143,7 @@ func TestGetExistingSourceKeysReturnsOnlyMatchedKeys(t *testing.T) {
 		"jobs/example/3": {16},
 	}))
 
-	existing, err := repo.GetExistingSourceKeys(ctx, "browser_agent", []string{
+	existing, err := repo.GetExistingSourceKeys(ctx, "gamejob", []string{
 		"jobs/example/1",
 		"jobs/example/3",
 		"jobs/example/missing",
@@ -175,7 +175,7 @@ func TestListJobPostingsByDutyCodesReturnsAnyMatchedPostingsInRecencyOrder(t *te
 
 	require.NoError(t, repo.UpsertJobPostings(ctx, []model.JobPosting{
 		{
-			Source:      "browser_agent",
+			Source:      "gamejob",
 			SourceKey:   "jobs/example/1",
 			Title:       "Posting 1",
 			Company:     "A",
@@ -185,7 +185,7 @@ func TestListJobPostingsByDutyCodesReturnsAnyMatchedPostingsInRecencyOrder(t *te
 			LastSeenAt:  baseTime.Add(1 * time.Hour),
 		},
 		{
-			Source:      "browser_agent",
+			Source:      "gamejob",
 			SourceKey:   "jobs/example/2",
 			Title:       "Posting 2",
 			Company:     "B",
@@ -195,7 +195,7 @@ func TestListJobPostingsByDutyCodesReturnsAnyMatchedPostingsInRecencyOrder(t *te
 			LastSeenAt:  baseTime.Add(3 * time.Hour),
 		},
 		{
-			Source:      "browser_agent",
+			Source:      "gamejob",
 			SourceKey:   "jobs/example/3",
 			Title:       "Posting 3",
 			Company:     "C",
@@ -210,7 +210,7 @@ func TestListJobPostingsByDutyCodesReturnsAnyMatchedPostingsInRecencyOrder(t *te
 		"jobs/example/3": {16},
 	}))
 
-	postings, err := repo.ListJobPostingsByDutyCodes(ctx, "browser_agent", []int{16, 99})
+	postings, err := repo.ListJobPostingsByDutyCodes(ctx, "gamejob", []int{16, 99})
 	require.NoError(t, err)
 	require.Len(t, postings, 2)
 	assert.Equal(t, []string{"jobs/example/2", "jobs/example/3"}, []string{postings[0].SourceKey, postings[1].SourceKey})
@@ -223,7 +223,7 @@ func TestListCandidateJobPostingsFiltersByDutyOrFallsBackToSource(t *testing.T) 
 
 	require.NoError(t, repo.UpsertJobPostings(ctx, []model.JobPosting{
 		{
-			Source:      "browser_agent",
+			Source:      "gamejob",
 			SourceKey:   "jobs/example/1",
 			Title:       "Posting 1",
 			Company:     "A",
@@ -233,7 +233,7 @@ func TestListCandidateJobPostingsFiltersByDutyOrFallsBackToSource(t *testing.T) 
 			LastSeenAt:  baseTime.Add(1 * time.Hour),
 		},
 		{
-			Source:      "browser_agent",
+			Source:      "gamejob",
 			SourceKey:   "jobs/example/2",
 			Title:       "Posting 2",
 			Company:     "B",
@@ -247,12 +247,12 @@ func TestListCandidateJobPostingsFiltersByDutyOrFallsBackToSource(t *testing.T) 
 		"jobs/example/2": {16},
 	}))
 
-	withDuty, err := repo.ListCandidateJobPostings(ctx, "browser_agent", []int{16})
+	withDuty, err := repo.ListCandidateJobPostings(ctx, "gamejob", []int{16})
 	require.NoError(t, err)
 	require.Len(t, withDuty, 1)
 	assert.Equal(t, "jobs/example/2", withDuty[0].SourceKey)
 
-	all, err := repo.ListCandidateJobPostings(ctx, "browser_agent", nil)
+	all, err := repo.ListCandidateJobPostings(ctx, "gamejob", nil)
 	require.NoError(t, err)
 	assert.Len(t, all, 2)
 }

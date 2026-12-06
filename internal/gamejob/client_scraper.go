@@ -25,7 +25,7 @@ const (
 	jobListAjaxPath       = "/Recruit/_GI_Job_List/"
 	defaultUserAgent      = "Mozilla/5.0"
 	DefaultMaxPages       = 10
-	SourceName            = "browser_agent"
+	SourceName            = "gamejob"
 	defaultClientTimeout  = 30 * time.Second
 	defaultAttemptTimeout = 15 * time.Second
 	httpRetryAttempts     = 3

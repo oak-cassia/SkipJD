@@ -46,4 +46,7 @@ func TestPruneCacheRemovesProcessedAndExpiredFiles(t *testing.T) {
 	assert.FileExists(t, keepFile)
 
 	assert.Equal(t, []string{keepFile}, ListCachedPaths(dir, 30))
+
+	assert.Equal(t, 1, RemovePostingCache(dir, []uint{30, 999}))
+	assert.NoFileExists(t, keepFile)
 }

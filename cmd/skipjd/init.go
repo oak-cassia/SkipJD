@@ -45,7 +45,10 @@ func runInit(args []string) error {
 		defer func() { _ = sqlDB.Close() }()
 	}
 
-	dbCfg := config.LoadDatabaseConfig()
+	dbCfg, err := config.LoadDatabaseConfig()
+	if err != nil {
+		return err
+	}
 	if dbCfg.Driver == config.DBDriverSQLite {
 		fmt.Printf("initialized sqlite db: %s\n", dbCfg.SQLitePath)
 	} else {

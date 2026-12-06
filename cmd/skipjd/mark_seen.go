@@ -59,6 +59,7 @@ func runMarkSeen(args []string) error {
 	if err := notifyLogRepo.RecordWithStatus(ctx, defaultLocalUserID, ids, model.NotificationStatusSkipped, time.Now()); err != nil {
 		return fmt.Errorf("mark seen: %w", err)
 	}
+	cleanupImageCache(ids, time.Now())
 
 	fmt.Printf("marked %d posting(s) as seen\n", len(ids))
 	return nil

@@ -41,7 +41,11 @@ func LoadEnvFiles() {
 // OpenAndMigrateDB opens the configured GORM DB (SQLite default, MySQL optional)
 // and ensures all active tables are migrated.
 func OpenAndMigrateDB() (*gorm.DB, error) {
-	db, err := database.NewGormDB(config.LoadDatabaseConfig())
+	cfg, err := config.LoadDatabaseConfig()
+	if err != nil {
+		return nil, fmt.Errorf("load db config: %w", err)
+	}
+	db, err := database.NewGormDB(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("connect db: %w", err)
 	}

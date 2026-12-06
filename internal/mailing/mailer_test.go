@@ -3,7 +3,6 @@ package mailing
 import (
 	"context"
 	"mime"
-	"strings"
 	"testing"
 	"time"
 
@@ -12,59 +11,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func TestBuildDigestBodyIncludesAllFields(t *testing.T) {
-	body := BuildDigestBody([]model.JobPosting{
-		{
-			Title:       "Backend Engineer",
-			Company:     "Krafton",
-			ClosingDate: "채용 시 마감",
-			URL:         "https://jobs.example.com/postings/123",
-		},
-	})
-
-	assert.Contains(t, body, "제목: Backend Engineer")
-	assert.Contains(t, body, "회사: Krafton")
-	assert.Contains(t, body, "마감일: 채용 시 마감")
-	assert.Contains(t, body, "링크: https://jobs.example.com/postings/123")
-}
-
-func TestSMTPMailerSendDigestBuildsExpectedMessage(t *testing.T) {
-	mailer := NewSMTPMailer(SMTPConfig{
-		Host: "smtp.example.com",
-		Port: 587,
-		User: "smtp-user",
-		Pass: "smtp-pass",
-		From: "from@example.com",
-		To:   "to@example.com",
-	})
-
-	var gotConfig SMTPConfig
-	var gotMsg string
-	mailer.sendMail = func(ctx context.Context, cfg SMTPConfig, to string, msg []byte) error {
-		_ = to
-		_ = ctx
-		gotConfig = cfg
-		gotMsg = string(msg)
-		return nil
-	}
-
-	runAt := time.Date(2026, 3, 31, 9, 30, 0, 0, time.UTC)
-	err := mailer.SendDigest(context.Background(), runAt, []model.JobPosting{
-		{
-			Title:       "AI Engineer",
-			Company:     "Krafton",
-			ClosingDate: "2026-04-01",
-			URL:         "https://jobs.example.com/postings/456",
-		},
-	})
-	require.NoError(t, err)
-
-	assert.Equal(t, "smtp.example.com", gotConfig.Host)
-	assert.Equal(t, 587, gotConfig.Port)
-	assert.Contains(t, gotMsg, "Subject: SkipJD Digest 2026-03-31T09:30:00Z (1 new postings)")
-	assert.True(t, strings.Contains(gotMsg, "제목: AI Engineer"))
-}
 
 func TestSMTPMailerSendEvalDigestRendersMultipartAndEscapesHTML(t *testing.T) {
 	mailer := NewSMTPMailer(SMTPConfig{
@@ -135,13 +81,11 @@ func TestSMTPMailerSendEvalDigestRendersMultipartAndEscapesHTML(t *testing.T) {
 	expectedSubject := mime.QEncoding.Encode("utf-8", "[skipJD] 오늘의 추천 공고 2026-12-06 (2건)")
 	assert.Contains(t, gotMsg, "Subject: "+expectedSubject)
 
-	// Text part checks
 	assert.Contains(t, gotMsg, "── 필수 확인 (선호 회사) (1건) ──")
 	assert.Contains(t, gotMsg, "[1] 적합도 88점 | 크래프톤")
 	assert.Contains(t, gotMsg, "  + Unity 3년 이상 요건 충족")
 	assert.Contains(t, gotMsg, "  - Shader Graph 경험 미기재")
 
-	// HTML escaping check
 	assert.Contains(t, gotMsg, "Unity &lt;Client&gt; Engineer")
 	assert.NotContains(t, gotMsg, ">Unity <Client> Engineer<")
 }
@@ -167,7 +111,7 @@ func TestSMTPMailerSendEvalDigestSkipsWhenEmpty(t *testing.T) {
 	assert.False(t, called)
 }
 
-func TestSMTPMailerSendDigestPropagatesContextCancellationDuringSend(t *testing.T) {
+func TestSMTPMailerSendEvalDigestPropagatesContextCancellation(t *testing.T) {
 	mailer := NewSMTPMailer(SMTPConfig{
 		Host: "smtp.example.com",
 		Port: 587,
@@ -190,12 +134,15 @@ func TestSMTPMailerSendDigestPropagatesContextCancellationDuringSend(t *testing.
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- mailer.SendDigest(ctx, time.Now(), []model.JobPosting{
+		done <- mailer.SendEvalDigest(ctx, "user@example.com", time.Now(), []EvalSection{
 			{
-				Title:       "AI Engineer",
-				Company:     "Krafton",
-				ClosingDate: "2026-04-01",
-				URL:         "https://jobs.example.com/postings/456",
+				Title: "추천",
+				Items: []EvalItem{
+					{
+						Posting:  model.JobPosting{Title: "AI Engineer", Company: "Krafton", URL: "https://x/1"},
+						FitScore: 80,
+					},
+				},
 			},
 		})
 	}()

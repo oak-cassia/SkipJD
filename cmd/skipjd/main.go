@@ -37,8 +37,6 @@ func dispatch(args []string) error {
 		return runStatus(args[1:])
 	case "show":
 		return runShow(args[1:])
-	case "prune":
-		return runPrune(args[1:])
 	case "schedule":
 		return runSchedule(args[1:])
 	case "-h", "--help", "help":
@@ -64,7 +62,6 @@ Commands:
   mark-seen  지정한 공고 ID들을 메일 발송 없이 열람 완료 처리
   status     DB 수집 현황 · 마지막 크롤링 시각 · 현재 미열람 후보 건수 요약
   show       특정 공고 ID의 메타데이터 · 본문 · 이미지 경로 출력
-  prune      처리 완료되었거나 오래된 로컬 이미지 캐시 정리
   schedule   매일 자동 크롤링용 macOS launchd plist 생성
 
 Run 'skipjd <command> -h' for command-specific flags.

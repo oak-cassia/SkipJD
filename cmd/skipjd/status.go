@@ -7,7 +7,6 @@ import (
 
 	"skipjd/internal/cmdutil"
 	"skipjd/internal/config"
-	"skipjd/internal/filter"
 	"skipjd/internal/gamejob"
 	"skipjd/internal/profile"
 	"skipjd/internal/repository"
@@ -24,7 +23,10 @@ func runStatus(args []string) error {
 	ctx, cancel := cmdutil.SetupContext(0)
 	defer cancel()
 
-	dbCfg := config.LoadDatabaseConfig()
+	dbCfg, err := config.LoadDatabaseConfig()
+	if err != nil {
+		return err
+	}
 	db, err := cmdutil.OpenAndMigrateDB()
 	if err != nil {
 		return err
@@ -71,26 +73,10 @@ func runStatus(args []string) error {
 		return nil
 	}
 
-	candidates, err := crawlerRepo.ListCandidateJobPostings(ctx, *source, prof.DutyCodes)
+	filtered, err := loadFilteredCandidates(ctx, crawlerRepo, notifyLogRepo, *source, prof, time.Now())
 	if err != nil {
 		return err
 	}
-	unsent, err := notifyLogRepo.FilterUnsentPostings(ctx, defaultLocalUserID, candidates)
-	if err != nil {
-		return err
-	}
-	filtered := filter.Apply(unsent, filter.Options{
-		PreferredCompanies:      prof.PreferredCompanies,
-		ExcludedCompanies:       prof.ExcludedCompanies,
-		ExcludedKeywords:        prof.ExcludedKeywords,
-		AllowedLocations:        prof.AllowedLocations,
-		ExcludedEmploymentTypes: prof.ExcludedEmploymentTypes,
-		ExcludeEntryOnly:        prof.ExcludeEntryOnly,
-		ExperienceYears:         prof.ExperienceYears,
-		CareerSlack:             prof.EffectiveCareerSlack(),
-		MaxStaleDays:            prof.EffectiveMaxStaleDays(),
-		Now:                     time.Now(),
-	})
 
 	preferredCount := 0
 	for i := range filtered {

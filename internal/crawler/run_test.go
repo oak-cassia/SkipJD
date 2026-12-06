@@ -21,7 +21,7 @@ func TestBuildCollectOptionsUsesLatestFinishedAt(t *testing.T) {
 	}
 	crawler := newTestCrawler(t, repo, noopCollect, func() time.Time {
 		return time.Date(2026, 3, 25, 8, 0, 0, 0, time.UTC)
-	}, nil, nil)
+	}, nil)
 
 	opts, err := crawler.buildCollectOptions(context.Background())
 	require.NoError(t, err)
@@ -41,7 +41,7 @@ func TestBuildCollectOptionsConvertsLatestFinishedAtToKSTDate(t *testing.T) {
 	}
 	crawler := newTestCrawler(t, repo, noopCollect, func() time.Time {
 		return time.Date(2026, 3, 25, 8, 0, 0, 0, time.UTC)
-	}, nil, nil)
+	}, nil)
 
 	opts, err := crawler.buildCollectOptions(context.Background())
 	require.NoError(t, err)
@@ -54,7 +54,7 @@ func TestBuildCollectOptionsFallsBackToTwoWeeksBeforeNow(t *testing.T) {
 	now := time.Date(2026, 3, 25, 8, 0, 0, 0, time.FixedZone("KST", 9*60*60))
 	crawler := newTestCrawler(t, &stubCrawlRunRepository{}, noopCollect, func() time.Time {
 		return now
-	}, nil, nil)
+	}, nil)
 
 	opts, err := crawler.buildCollectOptions(context.Background())
 	require.NoError(t, err)
@@ -73,7 +73,6 @@ type stubCrawlRunRepository struct {
 	createdCrawlRun  *model.CrawlRun
 	idsBySourceKey   map[string]uint
 	upsertedBodies   map[uint]string
-	bodyReadyForLLM  map[uint]bool
 	replacedImages   map[uint][]string
 }
 
@@ -131,16 +130,12 @@ func (r *stubCrawlRunRepository) GetJobPostingIDsBySourceKeys(ctx context.Contex
 	return out, nil
 }
 
-func (r *stubCrawlRunRepository) UpsertJobPostingBodyHTML(ctx context.Context, jobPostingID uint, text string, readyForLLM bool) error {
+func (r *stubCrawlRunRepository) UpsertJobPostingBody(ctx context.Context, jobPostingID uint, text string) error {
 	_ = ctx
 	if r.upsertedBodies == nil {
 		r.upsertedBodies = make(map[uint]string)
 	}
 	r.upsertedBodies[jobPostingID] = text
-	if r.bodyReadyForLLM == nil {
-		r.bodyReadyForLLM = make(map[uint]bool)
-	}
-	r.bodyReadyForLLM[jobPostingID] = readyForLLM
 	return nil
 }
 
@@ -167,7 +162,7 @@ func (c *stubCollector) Scrape(_ context.Context, opts gamejob.ScrapeOptions) ([
 
 func TestToJobPostingsDedupesBySourceKey(t *testing.T) {
 	seenAt := time.Date(2026, 3, 25, 8, 0, 0, 0, time.UTC)
-	crawler := newTestCrawler(t, &stubCrawlRunRepository{}, noopCollect, nil, nil, nil)
+	crawler := newTestCrawler(t, &stubCrawlRunRepository{}, noopCollect, nil, nil)
 
 	postings, dutyCodesBySourceKey := crawler.toJobPostings([]gamejob.ScrapedPosting{
 		{
@@ -257,12 +252,11 @@ func TestRunScrapesAndPersistsResults(t *testing.T) {
 		},
 	}
 	collector := &stubCollector{postings: scrapedPostings}
-	var out bytes.Buffer
 	var progress bytes.Buffer
 
 	crawler := newTestCrawler(t, repo, collector.Scrape, func() time.Time {
 		return time.Date(2026, 3, 25, 8, 0, 0, 0, time.UTC)
-	}, &out, &progress)
+	}, &progress)
 
 	err := crawler.Run(context.Background())
 	require.NoError(t, err)
@@ -277,7 +271,6 @@ func TestRunScrapesAndPersistsResults(t *testing.T) {
 	assert.False(t, collector.lastOpts.Stop(gamejob.ScrapedPosting{
 		ObservedDate: time.Date(2026, 3, 21, 0, 0, 0, 0, seoulLocation),
 	}))
-	assert.JSONEq(t, `{"postings":[{"title":"Server Engineer","company":"㈜에피드게임즈","duty_codes":[1,3],"url":"https://www.gamejob.co.kr/Recruit/GI_Read/View?GI_No=275868","closing_date":"채용시","min_experience_years":3},{"title":"Keep me","company":"크니브스튜디오","duty_codes":[16],"url":"https://www.gamejob.co.kr/Recruit/GI_Read/View?GI_No=275869","closing_date":"채용시","min_experience_years":0}]}`, out.String())
 	require.Len(t, repo.upsertedPostings, 2)
 	assert.Equal(t, appName, repo.upsertedPostings[0].Source)
 	assert.Equal(t, "https://www.gamejob.co.kr/Recruit/GI_Read/View?GI_No=275868", repo.upsertedPostings[0].SourceKey)
@@ -356,12 +349,11 @@ func TestRunEnrichesAndPersistsBodiesAndImages(t *testing.T) {
 	assert.Equal(t, "본문 텍스트입니다.", repo.upsertedBodies[101])
 	_, hasBody102 := repo.upsertedBodies[102]
 	assert.False(t, hasBody102, "image-only posting should not get an html body row")
-	assert.True(t, repo.bodyReadyForLLM[101], "body should be immediately ready for 1-pass multimodal evaluation")
 	assert.Equal(t, []string{"https://imgs.gamejob.co.kr/ext/x.png"}, repo.replacedImages[101])
 	assert.Equal(t, []string{"https://imgs.gamejob.co.kr/ext/y.png"}, repo.replacedImages[102])
 }
 
-func TestRunMarksReadyForLLMWhenNoImages(t *testing.T) {
+func TestRunClearsStaleImagesOnTextOnlyUpdate(t *testing.T) {
 	scrapedPostings := []gamejob.ScrapedPosting{
 		{
 			SourceKey:    "https://www.gamejob.co.kr/Recruit/GI_Read/View?GI_No=275870",
@@ -399,7 +391,6 @@ func TestRunMarksReadyForLLMWhenNoImages(t *testing.T) {
 	require.NoError(t, crawler.Run(context.Background()))
 
 	assert.Equal(t, "이 공고는 이미지가 없습니다.", repo.upsertedBodies[201])
-	assert.True(t, repo.bodyReadyForLLM[201], "body without images should be ready for LLM")
 	clearedImages, replaced := repo.replacedImages[201]
 	assert.True(t, replaced, "text-only update should sync (clear) any stale images")
 	assert.Empty(t, clearedImages)
@@ -443,7 +434,7 @@ func TestPersistCrawlResultsStoresPostingsAndCreatesRun(t *testing.T) {
 		},
 	}
 	repo := &stubCrawlRunRepository{}
-	crawler := newTestCrawler(t, repo, noopCollect, nil, nil, nil)
+	crawler := newTestCrawler(t, repo, noopCollect, nil, nil)
 
 	err := crawler.persistCrawlResults(context.Background(), postings, map[string][]int{
 		"jobs/example/1": {3},
@@ -501,15 +492,11 @@ func newTestCrawler(
 	repo crawlRunRepository,
 	collect collectFunc,
 	now func() time.Time,
-	out io.Writer,
 	progressOut io.Writer,
 ) *Crawler {
 	t.Helper()
 
 	var opts []Option
-	if out != nil {
-		opts = append(opts, WithOutput(out))
-	}
 	if progressOut != nil {
 		opts = append(opts, WithProgressOutput(progressOut))
 	}
