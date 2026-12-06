@@ -326,7 +326,7 @@ func TestRunEnrichesAndPersistsBodiesAndImages(t *testing.T) {
 	assert.Equal(t, "본문 텍스트입니다.", repo.upsertedBodies[101])
 	_, hasBody102 := repo.upsertedBodies[102]
 	assert.False(t, hasBody102, "image-only posting should not get an html body row")
-	assert.False(t, repo.bodyReadyForLLM[101], "body with pending images should not be ready for LLM")
+	assert.True(t, repo.bodyReadyForLLM[101], "body should be immediately ready for 1-pass multimodal evaluation")
 	assert.Equal(t, []string{"https://imgs.gamejob.co.kr/ext/x.png"}, repo.replacedImages[101])
 	assert.Equal(t, []string{"https://imgs.gamejob.co.kr/ext/y.png"}, repo.replacedImages[102])
 }

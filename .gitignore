@@ -41,6 +41,17 @@ tmp/
 temp/
 .gocache/
 
+# Local runtime data & personal files
+.skipjd/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+profile.yaml
+eval.json
+resume.*
+
 # Python
 __pycache__/
 *.pyc

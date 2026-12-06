@@ -1,137 +1,113 @@
 # skipJD
 
-A Go-based job recommendation system that scrapes gamejob postings, structures them with an LLM, and matches them against user profiles.
+게임잡(gamejob) 채용공고를 로컬에서 증분 수집하고, 무료 규칙 필터를 통과한 공고만 **1-Pass 멀티모달(텍스트 + 이미지)**로 평가해 HTML 추천 메일로 받아보는 개인 채용 비서입니다.
 
-> Built as a 5-week study project on **when an LLM belongs in a system and when it does not**.
-> Study log: [hwichan-agent](https://github.com/MODAC-Agent/hwichan-agent) · [Final retrospective (Medium)](https://medium.com/@gnlckswjd1/llm%EC%9D%84-%EC%9E%98-%ED%99%9C%EC%9A%A9%ED%95%98%EB%A0%A4%EB%8B%A4-%EB%8B%A4%EC%8B%9C-%EB%A7%88%EC%A3%BC%EC%B9%9C-%EB%AC%B8%EC%A0%9C-%EC%A0%95%EC%9D%98%EC%9D%98-%EC%A4%91%EC%9A%94%EC%84%B1-750b721312e4)
+> 이전 5주 스터디 아키텍처(MySQL + 8개 분산 CLI + `gemini-cli` 2중 OCR/추출 + 공백 토큰 매칭)를
+> 실사용 중심으로 전면 단순화했습니다.
 
-## What It Does
-
-skipJD targets one recruiting portal (gamejob) and runs the pipeline below.
-
-1. **Crawler** collects postings; image-only bodies are flagged for later OCR.
-2. **OCR worker** turns image bodies into text (via `gemini-cli`) and merges them with the HTML body.
-3. **Extractor** turns each body into a structured `experience / competency / trait` JSON (via `gemini-cli`).
-4. **Matcher** compares the structured posting against a user's preferences, normalized company ID, job codes, and years of experience.
+## 아키텍처 (Filter-First + 1-Pass Multimodal)
 
 ```
-[gamejob crawler]
-  │  HTML body   → job_posting_bodies
-  │    · no image     → ready_for_llm = true
-  │    · has image    → ready_for_llm = false
-  │  image URLs  → job_posting_images
+[skipjd crawl]
+  │  게임잡 AJAX 목록 + 이중 iframe(Comt / GI_Comment) 본문 + 이미지 URL 수집
+  │  → 로컬 SQLite (~/.skipjd/skipjd.db)
   ▼
-[OCR worker (LLM)]
-  Targets rows with images but no OCR text yet.
-  Writes "<html body> + [OCR] <ocr text>" back to the body row.
-  → ready_for_llm = true
+[skipjd pending --download-images]
+  │  1차 무료 규칙 필터 (직무 · 기발송 · 제외회사 · 경력상한 · 마감/만료)
+  │  → 통과한 소수 후보만 JSON 출력 + 이미지 로컬 캐시
   ▼
-job_posting_bodies   (only ready_for_llm = true rows proceed)
+[1-Pass 멀티모달 평가 (Agent Skill)]
+  │  이력서 + 공고 본문 + 이미지를 별도 OCR 없이 1회 종합 평가
+  │  → eval.json (fit_score, one_line_summary, match_reasons, gaps)
   ▼
-[extractor (LLM)]
-  body → experience / competency / trait JSON
-  ▼
-[structured matching input]
-  + experience / competency / trait
-  + job codes (multi-valued)
-  + normalized company ID
-  + user preferences · years of experience
-  ▼
-[recommendation matcher] → [user recommendations]
+[skipjd notify --eval-file eval.json]
+  │  [필수 확인 (선호 회사)] + [추천 공고 (적합도순)]
+  │  → HTML + Plain-text 멀티파트 이메일 발송 + 발송/스킵 이력 기록
 ```
 
-The three batch workers (crawler, ocr-worker, extractor) are gated by the `ready_for_llm` flag on each body row, so they do **not** depend on execution order or concurrency — running them in any order, or all at once, converges to the same result.
+## 핵심 특징
 
-## Engineering Highlights
+- **제로 인프라 (로컬 SQLite 기본)**: MySQL 설치·구동 없이 `~/.skipjd/skipjd.db` 단일 파일로 즉시 동작합니다 (`DB_DRIVER=mysql`로 기존 MySQL도 호환).
+- **선언적 프로필 (`~/.skipjd/profile.yaml`)**: 직무 코드, 경력 연차, 선호/제외 회사, 이력서 파일 경로, 최소 적합도 점수를 YAML 한 파일에서 관리합니다.
+- **Filter-First**: 경력 미달·제외 회사·마감/만료·기발송 공고를 무료 Go 코드로 먼저 걸러내어 평가 대상과 노이즈를 대폭 줄입니다.
+- **OCR 워커 제거 → 1-Pass 멀티모달**: 별도 OCR 파이프라인 대신 후보 공고 이미지만 로컬 캐시해 평가 단계에서 본문과 함께 직접 읽습니다.
+- **깔끔한 HTML 이메일**: `multipart/alternative`(HTML + Plain-text) 메일로 적합도 배지, 1줄 요약, 매칭 사유, 보완 포인트를 한눈에 확인할 수 있습니다.
+- **중복 평가 방지**: 이메일로 발송된 공고(`sent`)뿐 아니라 임계치 미달 공고(`skipped`)도 `user_notification_logs`에 기록해 매일 같은 공고를 다시 평가하지 않습니다.
 
-- **LLM only at the unstructured→structured boundary.** The system uses an LLM in exactly two places (extractor, OCR worker), both calling the same tool (`gemini-cli`). Matching, company-name normalization, and retry/timeout policies are all plain code.
-- **Closed-set inputs over LLM normalization.** User-facing inputs (preferred company, job code) pick from crawler-curated lists rather than free text, which eliminates an entire LLM normalization pipeline that was designed end-to-end and then dropped.
-- **Idempotent batch workers.** `ready_for_llm` flag plus `body.updated_at` checks let any worker be re-run at any time without producing duplicates or inconsistent state.
-- **Uniform reliability layer.** Crawler · extractor · ocr-worker share a single `internal/retry` helper — HTTP calls wrap a 15s-per-attempt timeout with exponential backoff + jitter (3 retries on 408/429/5xx), and `gemini-cli` subprocess calls retry only on exit codes 1/124/130 or `DeadlineExceeded` (2 retries). JSON parse failures are deliberately *not* retried — they fall to the next batch run instead.
-- **Worker pool, not sequential loop.** Extractor and ocr-worker use `errgroup.SetLimit` (default 3) so a single hung `gemini-cli` call cannot stall the whole batch.
-- **Matching deliberately left simple.** The matcher is a direct comparison rather than an LLM-ranked one, so whether to add an LLM there can be decided from real matching output rather than from speculation.
+## 빠른 시작
 
-## Repository Layout
-
-```
-cmd/
-  crawler/             gamejob crawler (HTML bodies + image URLs)
-  ocr-worker/          image-bodied postings → OCR text
-  extractor/           body text → experience/competency/trait JSON
-  pipeline/            runs the three batches in sequence for local dev
-  normalize-companies/ one-shot data migration for legal-entity suffixes
-  seed-preferences/    seed user preference fixtures
-  user-extractor/      derive structured user profile from raw input
-  notify/              email notifier for new recommended postings
-
-internal/
-  crawler/             scraping orchestration (Functional Options)
-  gamejob/             gamejob-specific HTML / iframe parsing
-  ocrworker/           OCR worker pipeline
-  extractor/           extraction pipeline
-  matcher/             posting ↔ user matching
-  repository/          GORM repositories
-  model/               domain models (postings, bodies, users, preferences)
-  geminiexec/          gemini-cli subprocess wrapper
-  retry/               retry/backoff helper shared by all batches
-  batch/               errgroup-based worker pool
-  config/              env-driven configuration
-  mailing/             SMTP notifier
-  telemetry/           metrics/logging hooks
-```
-
-## Getting Started
-
-### Prerequisites
+### 사전 준비
 
 - **Go 1.26+**
-- **MySQL** running locally (the pipeline auto-migrates the schema on first run)
-- **[`gemini` CLI](https://github.com/google-gemini/gemini-cli)** on `PATH` — used by the OCR worker and extractor
-- A **`.env`** file in the repo root (git-ignored). Minimum keys:
+- 메일 발송 시 프로젝트 루트 `.env`에 SMTP 설정:
 
   ```env
-  DB_HOST=127.0.0.1
-  DB_PORT=3306
-  DB_USER=root
-  DB_PASS=yourpassword
-  DB_NAME=skipjd
-  DB_AUTO_MIGRATE=true
-
-  # only needed for `cmd/notify`
   SMTP_HOST=smtp.gmail.com
   SMTP_PORT=587
   SMTP_USER=you@example.com
   SMTP_PASS=app-password
   MAIL_FROM=you@example.com
-  MAIL_TO=you@example.com
+  # MAIL_TO는 생략 시 ~/.skipjd/profile.yaml의 email을 사용합니다.
   ```
 
-### Run the whole pipeline
+### 1. 초기화 & 프로필 작성
 
 ```sh
-# crawl → OCR → extract, in one process
-go run ./cmd/pipeline
+# 바이너리 설치 (또는 매번 `go run ./cmd/skipjd` 사용)
+go install ./cmd/skipjd
+
+# ~/.skipjd/profile.yaml 템플릿과 SQLite DB 생성
+skipjd init
 ```
 
-Handy flags: `-limit N` (postings per OCR/extract batch, default 50), `-workers N`
-(concurrency per stage, default 3), and `-skip-crawl` / `-skip-ocr` / `-skip-extract`
-to run a subset.
+생성된 `~/.skipjd/profile.yaml`을 열어 이메일, 직무 코드(`1=클라, 3=서버, 16=AI`), 경력 연차, 선호/제외 회사, 이력서 경로(`resume_files`)를 수정합니다.
 
-### Run a single stage
+### 2. 수집 → 후보 확인 → 메일 발송
 
 ```sh
-go run ./cmd/crawler      # collect postings + image URLs
-go run ./cmd/ocr-worker   # OCR image-bodied postings   (-limit, -workers)
-go run ./cmd/extractor    # body text → structured JSON  (-limit, -workers)
+# 1) 게임잡 증분 수집
+skipjd crawl
+
+# 2) 1차 필터 통과 후보 확인 (+ 이미지 로컬 캐시)
+skipjd pending --download-images --format json --limit 30
+
+# 3) 평가 결과 JSON으로 메일 미리보기 (발송·로그 기록 안 함)
+skipjd notify --eval-file eval.json --dry-run --html-out /tmp/preview.html
+
+# 4) 실제 HTML 이메일 발송 + sent/skipped 이력 기록
+skipjd notify --eval-file eval.json
+
+# (선택) 메일 없이 특정 공고 ID만 열람 완료 처리
+skipjd mark-seen 101 102
 ```
 
-### Recommend & notify
+### 3. Agent Skill로 자동화하기
 
-```sh
-# seed a user's preferences (omit --apply for a dry-run)
-go run ./cmd/seed-preferences --user-id 1 --duty-codes 1,3 --apply
+[.agents/skills/skipjd/SKILL.md](.agents/skills/skipjd/SKILL.md)에 에이전트용 전체 1-Pass 멀티모달 워크플로우가 포함되어 있어 워크스페이스에서 자동 인식됩니다.
 
-# email the top recommendations (--dry-run prints to stdout instead of sending)
-go run ./cmd/notify --user-id 1 --dry-run
+- 채팅창에서 *"오늘 게임잡 새 공고 평가해서 메일 보내줘"* 한마디로 수집 → 이미지 포함 1-Pass 평가 → HTML 메일 발송까지 실행할 수 있습니다.
+- 매일 정해진 시간에 자동 실행하려면 `/schedule` 명령으로 정기 실행을 등록하거나, 전역 사용이 필요하면 `~/.gemini/config/skills/skipjd/`에 복사해 두세요.
+
+## 디렉토리 구조
+
 ```
-
+cmd/
+  skipjd/          단일 통합 CLI (init, crawl, pending, notify, mark-seen)
+.agents/skills/
+  skipjd/          1-Pass 멀티모달 에이전트 스킬 (SKILL.md)
+internal/
+  batch/           errgroup 기반 제한 동시성 워커 풀
+  cmdutil/         .env 로드, 컨텍스트 타임아웃, DB 초기화 공통 유틸
+  config/          환경변수 설정 (SQLite 기본 / MySQL 선택 / SMTP)
+  crawler/         게임잡 증분 수집 오케스트레이션
+  database/        GORM DB 연결 및 AutoMigrate
+  eval/            pending 출력 및 eval.json 스키마·검증
+  filter/          1차 무료 규칙 필터 (제외회사 · 경력 · 마감/만료 · 선호회사 우선)
+  gamejob/         게임잡 AJAX 목록 및 이중 iframe 파서, 회사명 정규화
+  mailing/         SMTP STARTTLS 발송 및 HTML+텍스트 멀티파트 다이제스트 렌더러
+  media/           안전한 이미지 다운로드 및 로컬 캐시
+  model/           GORM 도메인 모델
+  profile/         ~/.skipjd/profile.yaml 로더 및 템플릿 생성기
+  repository/      GORM 리포지토리 (공고, 본문, 이미지, 발송/스킵 로그)
+  retry/           HTTP 지수 백오프 재시도 헬퍼
+```

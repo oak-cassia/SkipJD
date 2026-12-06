@@ -216,6 +216,47 @@ func TestListJobPostingsByDutyCodesReturnsAnyMatchedPostingsInRecencyOrder(t *te
 	assert.Equal(t, []string{"jobs/example/2", "jobs/example/3"}, []string{postings[0].SourceKey, postings[1].SourceKey})
 }
 
+func TestListCandidateJobPostingsFiltersByDutyOrFallsBackToSource(t *testing.T) {
+	repo := NewCrawlerRepository(newCrawlerTestDB(t))
+	ctx := context.Background()
+	baseTime := time.Date(2026, 4, 1, 9, 0, 0, 0, time.UTC)
+
+	require.NoError(t, repo.UpsertJobPostings(ctx, []model.JobPosting{
+		{
+			Source:      "browser_agent",
+			SourceKey:   "jobs/example/1",
+			Title:       "Posting 1",
+			Company:     "A",
+			URL:         "https://jobs.example.com/postings/1",
+			ClosingDate: "채용시",
+			FirstSeenAt: baseTime,
+			LastSeenAt:  baseTime.Add(1 * time.Hour),
+		},
+		{
+			Source:      "browser_agent",
+			SourceKey:   "jobs/example/2",
+			Title:       "Posting 2",
+			Company:     "B",
+			URL:         "https://jobs.example.com/postings/2",
+			ClosingDate: "채용시",
+			FirstSeenAt: baseTime,
+			LastSeenAt:  baseTime.Add(2 * time.Hour),
+		},
+	}, map[string][]int{
+		"jobs/example/1": {1},
+		"jobs/example/2": {16},
+	}))
+
+	withDuty, err := repo.ListCandidateJobPostings(ctx, "browser_agent", []int{16})
+	require.NoError(t, err)
+	require.Len(t, withDuty, 1)
+	assert.Equal(t, "jobs/example/2", withDuty[0].SourceKey)
+
+	all, err := repo.ListCandidateJobPostings(ctx, "browser_agent", nil)
+	require.NoError(t, err)
+	assert.Len(t, all, 2)
+}
+
 func assertPostingDutyCodes(t *testing.T, repo *CrawlerRepository, sourceKey string, want []int) {
 	t.Helper()
 

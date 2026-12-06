@@ -1,12 +1,10 @@
-// Package cmdutil collapses the env-load + context-deadline + DB-connect
-// preamble shared by every binary under cmd/. Repositories stay as-is —
-// callers wrap the returned *gorm.DB in whichever repository.NewXxx they
-// need.
+// Package cmdutil collapses the env-load, context-deadline, and DB-connect
+// preamble shared by CLI subcommands.
 package cmdutil
 
 import (
 	"context"
-	"log"
+	"fmt"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -27,12 +25,15 @@ func SetupContext(deadline time.Duration) (context.Context, context.CancelFunc) 
 	return context.Background(), func() {}
 }
 
-// MustConnectDB opens the configured GORM DB or log.Fatals on failure.
-// Returned *gorm.DB is the input to repository.NewXxxRepository(db).
-func MustConnectDB() *gorm.DB {
+// OpenAndMigrateDB opens the configured GORM DB (SQLite default, MySQL optional)
+// and ensures all active tables are migrated.
+func OpenAndMigrateDB() (*gorm.DB, error) {
 	db, err := database.NewGormDB(config.LoadDatabaseConfig())
 	if err != nil {
-		log.Fatalf("failed to connect db: %v", err)
+		return nil, fmt.Errorf("connect db: %w", err)
 	}
-	return db
+	if err := database.AutoMigrate(db); err != nil {
+		return nil, fmt.Errorf("migrate db: %w", err)
+	}
+	return db, nil
 }

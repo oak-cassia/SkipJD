@@ -1,6 +1,7 @@
 package config
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -8,7 +9,6 @@ import (
 )
 
 func TestLoadReadsMailConfig(t *testing.T) {
-	setDatabaseEnv(t)
 	setSMTPEnv(t)
 
 	cfg := LoadSMTPConfig()
@@ -21,11 +21,43 @@ func TestLoadReadsMailConfig(t *testing.T) {
 	assert.Equal(t, "to@example.com", cfg.MailTo)
 }
 
-func TestLoadDatabaseConfigDoesNotRequireSMTPEnv(t *testing.T) {
-	setDatabaseEnv(t)
+func TestLoadSMTPConfigWithFallbackToUsesProfileEmailWhenMailToUnset(t *testing.T) {
+	setSMTPEnv(t)
+	t.Setenv("MAIL_TO", "")
+
+	cfg := LoadSMTPConfigWithFallbackTo("profile@example.com")
+
+	assert.Equal(t, "profile@example.com", cfg.MailTo)
+}
+
+func TestLoadDatabaseConfigDefaultsToSQLite(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("DB_DRIVER", "")
+	t.Setenv("DB_PATH", "")
+	t.Setenv("SKIPJD_HOME", tmpHome)
 
 	cfg := LoadDatabaseConfig()
 
+	assert.Equal(t, DBDriverSQLite, cfg.Driver)
+	assert.Equal(t, filepath.Join(tmpHome, defaultSQLiteFile), cfg.SQLitePath)
+}
+
+func TestLoadDatabaseConfigUsesExplicitSQLitePath(t *testing.T) {
+	t.Setenv("DB_DRIVER", "sqlite")
+	t.Setenv("DB_PATH", "/tmp/custom-skipjd.db")
+
+	cfg := LoadDatabaseConfig()
+
+	assert.Equal(t, DBDriverSQLite, cfg.Driver)
+	assert.Equal(t, "/tmp/custom-skipjd.db", cfg.SQLitePath)
+}
+
+func TestLoadDatabaseConfigSupportsMySQL(t *testing.T) {
+	setMySQLEnv(t)
+
+	cfg := LoadDatabaseConfig()
+
+	assert.Equal(t, DBDriverMySQL, cfg.Driver)
 	assert.Equal(t, "root", cfg.DBUser)
 	assert.Equal(t, "password", cfg.DBPass)
 	assert.Equal(t, "127.0.0.1", cfg.DBHost)
@@ -34,8 +66,15 @@ func TestLoadDatabaseConfigDoesNotRequireSMTPEnv(t *testing.T) {
 	assert.False(t, cfg.RequireDBTLS)
 }
 
+func TestLoadDatabaseConfigPanicsOnUnknownDriver(t *testing.T) {
+	t.Setenv("DB_DRIVER", "postgres")
+
+	require.Panics(t, func() {
+		_ = LoadDatabaseConfig()
+	})
+}
+
 func TestLoadPanicsWhenSMTPPortIsInvalid(t *testing.T) {
-	setDatabaseEnv(t)
 	setSMTPEnv(t)
 	t.Setenv("SMTP_PORT", "not-a-number")
 
@@ -45,7 +84,6 @@ func TestLoadPanicsWhenSMTPPortIsInvalid(t *testing.T) {
 }
 
 func TestLoadPanicsWhenSMTPPortIsNot587(t *testing.T) {
-	setDatabaseEnv(t)
 	setSMTPEnv(t)
 	t.Setenv("SMTP_PORT", "465")
 
@@ -55,7 +93,6 @@ func TestLoadPanicsWhenSMTPPortIsNot587(t *testing.T) {
 }
 
 func TestLoadPanicsWhenMailToHasMultipleAddresses(t *testing.T) {
-	setDatabaseEnv(t)
 	setSMTPEnv(t)
 	t.Setenv("MAIL_TO", "first@example.com,second@example.com")
 
@@ -65,7 +102,6 @@ func TestLoadPanicsWhenMailToHasMultipleAddresses(t *testing.T) {
 }
 
 func TestLoadPanicsWhenSMTPHostIsMissing(t *testing.T) {
-	setDatabaseEnv(t)
 	setSMTPEnv(t)
 	t.Setenv("SMTP_HOST", "")
 
@@ -74,9 +110,10 @@ func TestLoadPanicsWhenSMTPHostIsMissing(t *testing.T) {
 	})
 }
 
-func setDatabaseEnv(t *testing.T) {
+func setMySQLEnv(t *testing.T) {
 	t.Helper()
 
+	t.Setenv("DB_DRIVER", "mysql")
 	t.Setenv("DB_USER", "root")
 	t.Setenv("DB_PASS", "password")
 	t.Setenv("DB_HOST", "127.0.0.1")

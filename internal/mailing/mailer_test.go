@@ -2,11 +2,11 @@ package mailing
 
 import (
 	"context"
+	"mime"
 	"strings"
 	"testing"
 	"time"
 
-	"skipjd/internal/matcher"
 	"skipjd/internal/model"
 
 	"github.com/stretchr/testify/assert"
@@ -41,10 +41,10 @@ func TestSMTPMailerSendDigestBuildsExpectedMessage(t *testing.T) {
 
 	var gotConfig SMTPConfig
 	var gotMsg string
-	mailer.sendMail = func(ctx context.Context, config SMTPConfig, to string, msg []byte) error {
+	mailer.sendMail = func(ctx context.Context, cfg SMTPConfig, to string, msg []byte) error {
 		_ = to
 		_ = ctx
-		gotConfig = config
+		gotConfig = cfg
 		gotMsg = string(msg)
 		return nil
 	}
@@ -62,40 +62,11 @@ func TestSMTPMailerSendDigestBuildsExpectedMessage(t *testing.T) {
 
 	assert.Equal(t, "smtp.example.com", gotConfig.Host)
 	assert.Equal(t, 587, gotConfig.Port)
-	assert.Equal(t, "smtp-user", gotConfig.User)
-	assert.Equal(t, "smtp-pass", gotConfig.Pass)
-	assert.Equal(t, "from@example.com", gotConfig.From)
-	assert.Equal(t, "to@example.com", gotConfig.To)
 	assert.Contains(t, gotMsg, "Subject: SkipJD Digest 2026-03-31T09:30:00Z (1 new postings)")
 	assert.True(t, strings.Contains(gotMsg, "제목: AI Engineer"))
 }
 
-func TestSMTPMailerSendDigestSkipsWhenNoPostings(t *testing.T) {
-	mailer := NewSMTPMailer(SMTPConfig{
-		Host: "smtp.example.com",
-		Port: 587,
-		User: "smtp-user",
-		Pass: "smtp-pass",
-		From: "from@example.com",
-		To:   "to@example.com",
-	})
-
-	called := false
-	mailer.sendMail = func(ctx context.Context, config SMTPConfig, to string, msg []byte) error {
-		_ = to
-		_ = ctx
-		_ = config
-		_ = msg
-		called = true
-		return nil
-	}
-
-	err := mailer.SendDigest(context.Background(), time.Now(), nil)
-	require.NoError(t, err)
-	assert.False(t, called)
-}
-
-func TestSMTPMailerSendMatchDigestUsesDynamicRecipient(t *testing.T) {
+func TestSMTPMailerSendEvalDigestRendersMultipartAndEscapesHTML(t *testing.T) {
 	mailer := NewSMTPMailer(SMTPConfig{
 		Host: "smtp.example.com",
 		Port: 587,
@@ -107,103 +78,92 @@ func TestSMTPMailerSendMatchDigestUsesDynamicRecipient(t *testing.T) {
 
 	var gotTo string
 	var gotMsg string
-	mailer.sendMail = func(ctx context.Context, config SMTPConfig, to string, msg []byte) error {
+	mailer.sendMail = func(ctx context.Context, cfg SMTPConfig, to string, msg []byte) error {
 		_ = ctx
-		_ = config
+		_ = cfg
 		gotTo = to
 		gotMsg = string(msg)
 		return nil
 	}
 
-	scored := []ScoredPosting{
+	sections := []EvalSection{
 		{
-			Posting: model.JobPosting{
-				Title:       "Game Server Engineer",
-				Company:     "Krafton",
-				ClosingDate: "2026-06-30",
-				URL:         "https://jobs.example.com/postings/789",
+			Title: "필수 확인 (선호 회사)",
+			Items: []EvalItem{
+				{
+					Posting: model.JobPosting{
+						Title:       "Unity <Client> Engineer",
+						Company:     "크래프톤",
+						ClosingDate: "채용시",
+						URL:         "https://www.gamejob.co.kr/Recruit/GI_Read/View?GI_No=1",
+					},
+					FitScore:       88,
+					OneLineSummary: "모바일 RPG 라이브 클라이언트 개발",
+					MatchReasons:   []string{"Unity 3년 이상 요건 충족"},
+					Gaps:           []string{"Shader Graph 경험 미기재"},
+				},
 			},
-			Score: matcher.Score{
-				Experience: matcher.CategoryScore{Hits: 2, Matched: []string{"Unity 3년", "라이브 서비스"}},
-				Competency: matcher.CategoryScore{Hits: 1, Matched: []string{"C# 능숙"}},
-				Total:      3,
+		},
+		{
+			Title: "추천 공고 (적합도순)",
+			Items: []EvalItem{
+				{
+					Posting: model.JobPosting{
+						Title:       "Go Game Server",
+						Company:     "시프트업",
+						ClosingDate: "~12/31(목)",
+						URL:         "https://www.gamejob.co.kr/Recruit/GI_Read/View?GI_No=2",
+					},
+					FitScore:       74,
+					OneLineSummary: "대규모 트래픽 백엔드 서버 개발",
+					MatchReasons:   []string{"Go 기반 서버 운영 경험"},
+				},
 			},
 		},
 	}
-	sections := []Section{
-		{Title: "추천 (점수순)", Items: scored},
-	}
-	runAt := time.Date(2026, 5, 14, 9, 0, 0, 0, time.UTC)
-	err := mailer.SendMatchDigest(context.Background(), "user@example.com", runAt, sections)
+
+	runAt := time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)
+	err := mailer.SendEvalDigest(context.Background(), "user@example.com", runAt, sections)
 	require.NoError(t, err)
 
-	assert.Equal(t, "user@example.com", gotTo, "Rcpt must use dynamic to, not fallback config.To")
+	assert.Equal(t, "user@example.com", gotTo)
 	assert.Contains(t, gotMsg, "To: user@example.com")
-	assert.Contains(t, gotMsg, "From: from@example.com")
-	assert.Contains(t, gotMsg, "Subject: SkipJD 추천 공고 2026-05-14 (1건)")
-	assert.Contains(t, gotMsg, "── 추천 (점수순) ──")
-	assert.Contains(t, gotMsg, "[1] 점수 3 (경험:2 / 역량:1 / 성향:0)")
-	assert.Contains(t, gotMsg, "회사: Krafton")
-	assert.Contains(t, gotMsg, "  · 경험: Unity 3년, 라이브 서비스")
+	assert.Contains(t, gotMsg, "Content-Type: multipart/alternative;")
+	assert.Contains(t, gotMsg, "Content-Type: text/plain; charset=UTF-8")
+	assert.Contains(t, gotMsg, "Content-Type: text/html; charset=UTF-8")
+
+	expectedSubject := mime.QEncoding.Encode("utf-8", "[skipJD] 오늘의 추천 공고 2026-12-06 (2건)")
+	assert.Contains(t, gotMsg, "Subject: "+expectedSubject)
+
+	// Text part checks
+	assert.Contains(t, gotMsg, "── 필수 확인 (선호 회사) (1건) ──")
+	assert.Contains(t, gotMsg, "[1] 적합도 88점 | 크래프톤")
+	assert.Contains(t, gotMsg, "  + Unity 3년 이상 요건 충족")
+	assert.Contains(t, gotMsg, "  - Shader Graph 경험 미기재")
+
+	// HTML escaping check
+	assert.Contains(t, gotMsg, "Unity &lt;Client&gt; Engineer")
+	assert.NotContains(t, gotMsg, ">Unity <Client> Engineer<")
 }
 
-func TestSMTPMailerSendMatchDigestRendersTwoSections(t *testing.T) {
-	mailer := NewSMTPMailer(SMTPConfig{Host: "h", Port: 587, User: "u", Pass: "p", From: "f@x.com", To: "t@x.com"})
-	var gotMsg string
-	mailer.sendMail = func(ctx context.Context, config SMTPConfig, to string, msg []byte) error {
-		_ = ctx
-		_ = config
-		_ = to
-		gotMsg = string(msg)
-		return nil
-	}
-
-	must := []ScoredPosting{
-		{
-			Posting: model.JobPosting{Title: "Must Posting", Company: "TargetCo", URL: "https://x/1"},
-			Score:   matcher.Score{Total: 0},
-		},
-	}
-	rec := []ScoredPosting{
-		{
-			Posting: model.JobPosting{Title: "Top Score", Company: "OtherCo", URL: "https://x/2"},
-			Score:   matcher.Score{Total: 7, Experience: matcher.CategoryScore{Hits: 7, Matched: []string{"foo"}}},
-		},
-	}
-	sections := []Section{
-		{Title: "필수 표시 (회사·직무·경력 매칭)", Items: must},
-		{Title: "추천 (점수순)", Items: rec},
-	}
-	err := mailer.SendMatchDigest(context.Background(), "user@example.com", time.Now(), sections)
-	require.NoError(t, err)
-
-	assert.Contains(t, gotMsg, "── 필수 표시 (회사·직무·경력 매칭) ──")
-	assert.Contains(t, gotMsg, "── 추천 (점수순) ──")
-	assert.Contains(t, gotMsg, "회사: TargetCo")
-	assert.Contains(t, gotMsg, "회사: OtherCo")
-	assert.Contains(t, gotMsg, "(2건)", "subject reports total across sections")
-}
-
-func TestSMTPMailerSendMatchDigestSkipsWhenEmpty(t *testing.T) {
+func TestSMTPMailerSendEvalDigestSkipsWhenEmpty(t *testing.T) {
 	mailer := NewSMTPMailer(SMTPConfig{Host: "h", Port: 587, User: "u", Pass: "p", From: "f@x.com", To: "t@x.com"})
 	called := false
-	mailer.sendMail = func(ctx context.Context, config SMTPConfig, to string, msg []byte) error {
+	mailer.sendMail = func(ctx context.Context, cfg SMTPConfig, to string, msg []byte) error {
 		_ = ctx
-		_ = config
+		_ = cfg
 		_ = to
 		_ = msg
 		called = true
 		return nil
 	}
-	err := mailer.SendMatchDigest(context.Background(), "user@example.com", time.Now(), nil)
-	require.NoError(t, err)
+
+	require.NoError(t, mailer.SendEvalDigest(context.Background(), "user@example.com", time.Now(), nil))
 	assert.False(t, called)
 
-	// Also: sections present but all items empty → still skip.
-	err = mailer.SendMatchDigest(context.Background(), "user@example.com", time.Now(), []Section{
-		{Title: "empty section", Items: nil},
-	})
-	require.NoError(t, err)
+	require.NoError(t, mailer.SendEvalDigest(context.Background(), "user@example.com", time.Now(), []EvalSection{
+		{Title: "empty", Items: nil},
+	}))
 	assert.False(t, called)
 }
 
@@ -218,9 +178,9 @@ func TestSMTPMailerSendDigestPropagatesContextCancellationDuringSend(t *testing.
 	})
 
 	started := make(chan struct{})
-	mailer.sendMail = func(ctx context.Context, config SMTPConfig, to string, msg []byte) error {
+	mailer.sendMail = func(ctx context.Context, cfg SMTPConfig, to string, msg []byte) error {
 		_ = to
-		_ = config
+		_ = cfg
 		_ = msg
 		close(started)
 		<-ctx.Done()

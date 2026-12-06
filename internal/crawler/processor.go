@@ -78,11 +78,9 @@ func (c *Crawler) persistPostingDetails(
 
 		hasImages := len(detail.ImageURLs) > 0
 		if detail.TextContent != "" {
-			// HTML-only postings are immediately LLM-ready; postings with
-			// pending images stay un-ready until the OCR worker finalizes
-			// the body.
-			readyForLLM := !hasImages
-			if err := c.crawlerRepository.UpsertJobPostingBodyHTML(ctx, id, detail.TextContent, readyForLLM); err != nil {
+			// Without a separate OCR worker, HTML text is immediately ready
+			// for 1-Pass multimodal evaluation alongside any attached images.
+			if err := c.crawlerRepository.UpsertJobPostingBodyHTML(ctx, id, detail.TextContent, true); err != nil {
 				return fmt.Errorf("upsert body for %s: %w", sourceKey, err)
 			}
 		}

@@ -73,6 +73,42 @@ func TestRecordEmptyPostingIDsIsNoop(t *testing.T) {
 	require.NoError(t, repo.Record(context.Background(), 1, nil, time.Now()))
 }
 
+func TestFilterUnsentPostingsDropsAlreadySentKeepingOrder(t *testing.T) {
+	db := newNotificationLogTestDB(t)
+	repo := NewUserNotificationLogRepository(db)
+	ctx := context.Background()
+
+	require.NoError(t, repo.Record(ctx, 1, []uint{20}, time.Now()))
+
+	candidates := []model.JobPosting{{ID: 30}, {ID: 20}, {ID: 10}}
+	fresh, err := repo.FilterUnsentPostings(ctx, 1, candidates)
+	require.NoError(t, err)
+	require.Len(t, fresh, 2)
+	assert.Equal(t, []uint{30, 10}, []uint{fresh[0].ID, fresh[1].ID})
+
+	otherUser, err := repo.FilterUnsentPostings(ctx, 2, candidates)
+	require.NoError(t, err)
+	assert.Len(t, otherUser, 3, "log rows of user 1 must not affect user 2")
+}
+
+func TestRecordWithStatusAndEnsureUser(t *testing.T) {
+	db := newNotificationLogTestDB(t)
+	repo := NewUserNotificationLogRepository(db)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)
+
+	require.NoError(t, repo.EnsureUser(ctx, 1, "dev@example.com"))
+	require.NoError(t, repo.EnsureUser(ctx, 1, "dev@example.com"), "EnsureUser must be idempotent")
+	require.NoError(t, repo.RecordWithStatus(ctx, 1, []uint{10}, model.NotificationStatusSent, now))
+	require.NoError(t, repo.RecordWithStatus(ctx, 1, []uint{20}, model.NotificationStatusSkipped, now))
+
+	var rows []model.UserNotificationLog
+	require.NoError(t, db.Order("job_posting_id ASC").Find(&rows).Error)
+	require.Len(t, rows, 2)
+	assert.Equal(t, model.NotificationStatusSent, rows[0].Status)
+	assert.Equal(t, model.NotificationStatusSkipped, rows[1].Status)
+}
+
 func keysOf(m map[uint]struct{}) []uint {
 	out := make([]uint, 0, len(m))
 	for k := range m {

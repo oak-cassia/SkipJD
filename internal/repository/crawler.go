@@ -147,6 +147,16 @@ func (r *CrawlerRepository) UpsertJobPostings(ctx context.Context, postings []mo
 	})
 }
 
+// ListCandidateJobPostings returns the candidate pool for matching one user:
+// postings tagged with any of the given duty codes, or every posting from the
+// source when dutyCodes is empty (user has no duty preferences set).
+func (r *CrawlerRepository) ListCandidateJobPostings(ctx context.Context, source string, dutyCodes []int) ([]model.JobPosting, error) {
+	if len(dutyCodes) > 0 {
+		return r.ListJobPostingsByDutyCodes(ctx, source, dutyCodes)
+	}
+	return r.ListJobPostingsBySource(ctx, source)
+}
+
 // ListJobPostingsBySource returns all postings for a given source ordered
 // by LastSeenAt descending. Used as the fallback candidate list when a user
 // has no duty preferences set.
