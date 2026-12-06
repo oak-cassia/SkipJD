@@ -93,6 +93,9 @@ func (r *CrawlerRepository) UpsertJobPostings(ctx context.Context, postings []mo
 					"url",
 					"closing_date",
 					"min_experience_years",
+					"career_type",
+					"location",
+					"employment_type",
 					"last_seen_at",
 				}),
 			}).

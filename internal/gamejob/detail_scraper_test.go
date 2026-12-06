@@ -106,6 +106,30 @@ func TestIsBlockedImageMatchesHostSuffix(t *testing.T) {
 func TestIsBlockedImageDropsTrackingPixel(t *testing.T) {
 	node := imageNode(t, `<img src="https://example.com/p.gif" width="1" height="1">`)
 	assert.True(t, isBlockedImage(node, "https://example.com/p.gif"))
+
+	btn := imageNode(t, `<img src="https://i.postimg.cc/T3CrDncs/jiwonhagi.jpg">`)
+	assert.True(t, isBlockedImage(btn, "https://i.postimg.cc/T3CrDncs/jiwonhagi.jpg"))
+}
+
+func TestExtractDetailStripsPromoLinksAndBoilerplate(t *testing.T) {
+	raw := `<html><body>
+		<div>채용공고 상세페이지</div>
+		<p>Go 백엔드 서버 개발자</p>
+		<a href="https://www.youtube.com/channel/abc">유튜브</a>
+		<a href="https://www.instagram.com/company">인스타</a>
+		<a href="https://careers.company.com/apply/1">지원</a>
+		<div>지원하기</div>
+		<div>-</div>
+	</body></html>`
+	doc, err := html.Parse(strings.NewReader(raw))
+	require.NoError(t, err)
+
+	content := ExtractDetail(doc)
+	assert.NotContains(t, content.TextContent, "채용공고 상세페이지")
+	assert.NotContains(t, content.TextContent, "youtube.com")
+	assert.NotContains(t, content.TextContent, "instagram.com")
+	assert.Contains(t, content.TextContent, "Go 백엔드 서버 개발자")
+	assert.Contains(t, content.TextContent, "[링크] https://careers.company.com/apply/1")
 }
 
 func TestDetailScraperFetchesBothIframesAndMerges(t *testing.T) {

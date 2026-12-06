@@ -27,6 +27,7 @@ func runPending(args []string) error {
 	profileFlag := fs.String("profile", "", "path to profile.yaml (default: ~/.skipjd/profile.yaml)")
 	source := fs.String("source", gamejob.SourceName, "JD source key")
 	limit := fs.Int("limit", 30, "max pending postings to output (0 = unlimited)")
+	maxBodyChars := fs.Int("max-body-chars", 3500, "truncate body_text in output after N characters to save tokens (0 = unlimited)")
 	downloadImages := fs.Bool("download-images", false, "download images for postings needing image review (short body)")
 	allImages := fs.Bool("all-images", false, "with --download-images, also download images for full-text postings")
 	imageCacheDir := fs.String("image-cache-dir", "", "directory for cached posting images (default: ~/.skipjd/cache/images)")
@@ -72,13 +73,16 @@ func runPending(args []string) error {
 
 	now := time.Now()
 	filtered := filter.Apply(unsent, filter.Options{
-		PreferredCompanies: prof.PreferredCompanies,
-		ExcludedCompanies:  prof.ExcludedCompanies,
-		ExcludedKeywords:   prof.ExcludedKeywords,
-		ExperienceYears:    prof.ExperienceYears,
-		CareerSlack:        prof.EffectiveCareerSlack(),
-		MaxStaleDays:       prof.EffectiveMaxStaleDays(),
-		Now:                now,
+		PreferredCompanies:      prof.PreferredCompanies,
+		ExcludedCompanies:       prof.ExcludedCompanies,
+		ExcludedKeywords:        prof.ExcludedKeywords,
+		AllowedLocations:        prof.AllowedLocations,
+		ExcludedEmploymentTypes: prof.ExcludedEmploymentTypes,
+		ExcludeEntryOnly:        prof.ExcludeEntryOnly,
+		ExperienceYears:         prof.ExperienceYears,
+		CareerSlack:             prof.EffectiveCareerSlack(),
+		MaxStaleDays:            prof.EffectiveMaxStaleDays(),
+		Now:                     now,
 	})
 
 	if *limit > 0 && len(filtered) > *limit {
@@ -112,7 +116,9 @@ func runPending(args []string) error {
 		for j := range imgRows {
 			imgURLs = append(imgURLs, imgRows[j].ImageURL)
 		}
-		bodyText := bodies[p.ID].Text
+		rawBody := bodies[p.ID].Text
+		needsImageReview := len(imgURLs) > 0 && utf8.RuneCountInString(rawBody) < shortBodyRuneThreshold
+		bodyText := truncateRunes(rawBody, *maxBodyChars)
 		items[i] = eval.PendingPosting{
 			ID:                 p.ID,
 			Title:              p.Title,
@@ -120,9 +126,12 @@ func runPending(args []string) error {
 			URL:                p.URL,
 			ClosingDate:        p.ClosingDate,
 			MinExperienceYears: p.MinExperienceYears,
+			CareerType:         p.CareerType,
+			Location:           p.Location,
+			EmploymentType:     p.EmploymentType,
 			DutyCodes:          dutiesByID[p.ID],
 			IsPreferredCompany: c.IsPreferredCompany,
-			NeedsImageReview:   len(imgURLs) > 0 && utf8.RuneCountInString(bodyText) < shortBodyRuneThreshold,
+			NeedsImageReview:   needsImageReview,
 			BodyText:           bodyText,
 			ImageURLs:          imgURLs,
 		}
@@ -179,6 +188,17 @@ func runPending(args []string) error {
 
 const shortBodyRuneThreshold = 400
 
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return s
+	}
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	return strings.TrimSpace(string(runes[:maxRunes])) + "\n...[truncated]"
+}
+
 func resolveImageCacheDir(flagVal string) (string, error) {
 	if strings.TrimSpace(flagVal) != "" {
 		return config.ExpandPath(flagVal)
@@ -199,6 +219,9 @@ func renderPendingText(out eval.PendingOutput) {
 			pref = " [선호회사]"
 		}
 		fmt.Printf("\n[%d] id=%d | %s%s | %s (%s)\n", i+1, p.ID, p.Company, pref, p.Title, p.ClosingDate)
+		if p.Location != "" || p.EmploymentType != "" || p.CareerType != "" {
+			fmt.Printf("    meta: career=%s | loc=%s | emp=%s\n", p.CareerType, p.Location, p.EmploymentType)
+		}
 		fmt.Printf("    URL: %s\n", p.URL)
 		fmt.Printf("    body=%d chars, images=%d (cached=%d, image_review=%v)\n",
 			utf8.RuneCountInString(p.BodyText), len(p.ImageURLs), len(p.ImagePaths), p.NeedsImageReview)

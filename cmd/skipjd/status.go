@@ -80,13 +80,16 @@ func runStatus(args []string) error {
 		return err
 	}
 	filtered := filter.Apply(unsent, filter.Options{
-		PreferredCompanies: prof.PreferredCompanies,
-		ExcludedCompanies:  prof.ExcludedCompanies,
-		ExcludedKeywords:   prof.ExcludedKeywords,
-		ExperienceYears:    prof.ExperienceYears,
-		CareerSlack:        prof.EffectiveCareerSlack(),
-		MaxStaleDays:       prof.EffectiveMaxStaleDays(),
-		Now:                time.Now(),
+		PreferredCompanies:      prof.PreferredCompanies,
+		ExcludedCompanies:       prof.ExcludedCompanies,
+		ExcludedKeywords:        prof.ExcludedKeywords,
+		AllowedLocations:        prof.AllowedLocations,
+		ExcludedEmploymentTypes: prof.ExcludedEmploymentTypes,
+		ExcludeEntryOnly:        prof.ExcludeEntryOnly,
+		ExperienceYears:         prof.ExperienceYears,
+		CareerSlack:             prof.EffectiveCareerSlack(),
+		MaxStaleDays:            prof.EffectiveMaxStaleDays(),
+		Now:                     time.Now(),
 	})
 
 	preferredCount := 0

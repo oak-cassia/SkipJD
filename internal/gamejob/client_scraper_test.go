@@ -31,9 +31,44 @@ func TestParseListPageExtractsRowsAndPagination(t *testing.T) {
 	assert.Equal(t, "[PC 신작 프로젝트] 프로그래머 인재 채용 (신입/경력)", page.rows[0].title)
 	assert.Equal(t, "https://www.gamejob.co.kr/Recruit/GI_Read/View?GI_No=278544", page.rows[0].url)
 	assert.Equal(t, "신입", page.rows[0].expText)
+	assert.Equal(t, "경기 > 성남시", page.rows[0].location)
 	assert.Equal(t, "채용시", page.rows[0].closingDate)
 	assert.Equal(t, "3시간 전 수정", page.rows[0].modifyText)
 	assert.Equal(t, "크니브스튜디오", page.rows[1].company)
+	assert.Equal(t, "서울 > 구로구", page.rows[1].location)
+}
+
+func TestParseInfoSpansExtractsLocationAndEmploymentType(t *testing.T) {
+	htmlText := `<html><body><table class="tblList"><tbody><tr>
+		<td><strong>테스트게임즈</strong></td>
+		<td><div class="tit"><a href="/Recruit/GI_Read/View?GI_No=1">서버 개발자</a>
+			<p class="info">
+				<span>경력3년↑</span>
+				<span>학력무관</span>
+				<span>서울 &gt; 강남구</span>
+				<span>온라인PC게임, 콘솔게임</span>
+				<span>정규직, 헤드헌팅</span>
+			</p>
+		</div></td>
+		<td><span class="date">채용시</span><span class="modifyDate">오늘 수정</span></td>
+	</tr></tbody></table></body></html>`
+
+	scraper := newTestScraper()
+	page, err := scraper.parseListPage(htmlText, 1)
+	require.NoError(t, err)
+	require.Len(t, page.rows, 1)
+	assert.Equal(t, "경력3년↑", page.rows[0].expText)
+	assert.Equal(t, "서울 > 강남구", page.rows[0].location)
+	assert.Equal(t, "정규직, 헤드헌팅", page.rows[0].employmentType)
+}
+
+func TestParseCareerType(t *testing.T) {
+	assert.Equal(t, CareerTypeEntry, parseCareerType("신입"))
+	assert.Equal(t, CareerTypeExperienced, parseCareerType("경력3년↑"))
+	assert.Equal(t, CareerTypeExperienced, parseCareerType("경력"))
+	assert.Equal(t, CareerTypeBoth, parseCareerType("신입·경력"))
+	assert.Equal(t, CareerTypeAny, parseCareerType("경력무관"))
+	assert.Equal(t, "", parseCareerType(""))
 }
 
 func TestParseObservedDateSupportsRelativeAndAbsoluteFormats(t *testing.T) {

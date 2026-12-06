@@ -11,6 +11,9 @@ type JobPosting struct {
 	URL                string `gorm:"type:text;not null"`
 	ClosingDate        string `gorm:"size:64"`
 	MinExperienceYears *int
+	CareerType         string    `gorm:"size:32"`
+	Location           string    `gorm:"size:255"`
+	EmploymentType     string    `gorm:"size:128"`
 	FirstSeenAt        time.Time `gorm:"not null"`
 	LastSeenAt         time.Time `gorm:"not null"`
 }

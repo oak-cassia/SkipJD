@@ -26,17 +26,20 @@ const (
 // Profile holds user-specific filtering preferences, resume paths, and digest
 // thresholds loaded from profile.yaml.
 type Profile struct {
-	Email              string   `yaml:"email"`
-	DutyCodes          []int    `yaml:"duty_codes"`
-	ExperienceYears    *int     `yaml:"experience_years"`
-	CareerSlack        *int     `yaml:"career_slack"`
-	PreferredCompanies []string `yaml:"preferred_companies"`
-	ExcludedCompanies  []string `yaml:"excluded_companies"`
-	ExcludedKeywords   []string `yaml:"excluded_keywords"`
-	ResumeFiles        []string `yaml:"resume_files"`
-	MinFitScore        *int     `yaml:"min_fit_score"`
-	TopN               int      `yaml:"top_n"`
-	MaxStaleDays       int      `yaml:"max_stale_days"`
+	Email                   string   `yaml:"email"`
+	DutyCodes               []int    `yaml:"duty_codes"`
+	ExperienceYears         *int     `yaml:"experience_years"`
+	CareerSlack             *int     `yaml:"career_slack"`
+	ExcludeEntryOnly        bool     `yaml:"exclude_entry_only"`
+	AllowedLocations        []string `yaml:"allowed_locations"`
+	ExcludedEmploymentTypes []string `yaml:"excluded_employment_types"`
+	PreferredCompanies      []string `yaml:"preferred_companies"`
+	ExcludedCompanies       []string `yaml:"excluded_companies"`
+	ExcludedKeywords        []string `yaml:"excluded_keywords"`
+	ResumeFiles             []string `yaml:"resume_files"`
+	MinFitScore             *int     `yaml:"min_fit_score"`
+	TopN                    int      `yaml:"top_n"`
+	MaxStaleDays            int      `yaml:"max_stale_days"`
 }
 
 // EffectiveCareerSlack returns the configured career slack or the default (3).
@@ -106,6 +109,8 @@ func Load(path string) (*Profile, error) {
 
 	prof.Email = strings.TrimSpace(prof.Email)
 	prof.DutyCodes = gamejob.NormalizeDutyCodes(prof.DutyCodes)
+	prof.AllowedLocations = normalizeKeywordList(prof.AllowedLocations)
+	prof.ExcludedEmploymentTypes = normalizeKeywordList(prof.ExcludedEmploymentTypes)
 	prof.PreferredCompanies = normalizeCompanyList(prof.PreferredCompanies)
 	prof.ExcludedCompanies = normalizeCompanyList(prof.ExcludedCompanies)
 	prof.ExcludedKeywords = normalizeKeywordList(prof.ExcludedKeywords)
@@ -241,6 +246,24 @@ experience_years: 3
 # 공고 최소 경력 허용 여유치 (예: 경력 3년 + 여유 3년 = 최대 6년 요구 공고까지 포함)
 career_slack: 3
 
+# 신입 전용 공고 제외 여부 ("신입·경력" 및 "경력무관"은 유지, "신입" 전용만 제외)
+exclude_entry_only: false
+
+# 허용 근무지 (비워 두면 전국 허용; 예: "서울" 지정 시 "서울 > 강남구" 포함)
+allowed_locations:
+  - "서울"
+  - "경기"
+  - "재택"
+
+# 제외 고용형태 (파견·헤드헌팅은 정규직과 함께 기재돼도 제외, 계약직·인턴은 단독일 때만 제외)
+excluded_employment_types:
+  - "파견"
+  - "헤드헌팅"
+  - "계약직"
+  - "인턴"
+  - "아르바이트"
+  - "교육생"
+
 # 선호 회사 (해당 회사 공고는 점수와 무관하게 [필수 확인] 섹션 상단에 고정)
 preferred_companies:
   - "크래프톤"
@@ -260,6 +283,14 @@ excluded_keywords:
   - "모델러"
   - "애니메이터"
   - "리거"
+  - "디자이너"
+  - "designer"
+  - "artist"
+  - "보안"
+  - "취약점"
+  - "헬프데스크"
+  - "헤드헌팅"
+  - "QA"
 
 # 1-Pass 멀티모달 평가 시 참조할 이력서/포트폴리오 파일 경로 (.md, .txt, .pdf 등)
 resume_files:

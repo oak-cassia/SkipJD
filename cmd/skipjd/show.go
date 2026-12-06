@@ -80,7 +80,9 @@ func runShow(args []string) error {
 	fmt.Printf("회사     : %s\n", posting.Company)
 	fmt.Printf("제목     : %s\n", posting.Title)
 	fmt.Printf("직무코드 : %v\n", duties[id])
-	fmt.Printf("최소경력 : %s\n", expStr)
+	fmt.Printf("경력구분 : %s (최소 %s)\n", fallbackDash(posting.CareerType), expStr)
+	fmt.Printf("근무지   : %s\n", fallbackDash(posting.Location))
+	fmt.Printf("고용형태 : %s\n", fallbackDash(posting.EmploymentType))
 	fmt.Printf("마감일   : %s\n", posting.ClosingDate)
 	fmt.Printf("링크     : %s\n", posting.URL)
 	fmt.Printf("관측일   : first=%s  last=%s\n",
@@ -112,4 +114,11 @@ func runShow(args []string) error {
 		fmt.Println(bodyText)
 	}
 	return nil
+}
+
+func fallbackDash(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "-"
+	}
+	return s
 }

@@ -105,3 +105,35 @@ func TestDownloaderBlocksSSRFTargets(t *testing.T) {
 		})
 	}
 }
+
+func TestDownloaderSkipsTinyIconsAndOversizedGIFs(t *testing.T) {
+	tinyPNG := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0x00, 0x01}
+	hugeGIF := append([]byte("GIF89a"), make([]byte, maxGIFBytes+10)...)
+
+	dl := &Downloader{
+		minImageBytes: defaultMinImageSize,
+		logf:          func(string, ...any) {},
+		client: &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path == "/tiny.png" {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"image/png"}},
+						Body:       io.NopCloser(bytes.NewReader(tinyPNG)),
+					}, nil
+				}
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"image/gif"}},
+					Body:       io.NopCloser(bytes.NewReader(hugeGIF)),
+				}, nil
+			}),
+		},
+	}
+
+	_, _, err := dl.Download(context.Background(), "https://cdn.example.com/tiny.png")
+	require.ErrorIs(t, err, errImageTooSmall)
+
+	_, _, err = dl.Download(context.Background(), "https://cdn.example.com/banner.gif")
+	require.ErrorIs(t, err, errImageTooLarge)
+}

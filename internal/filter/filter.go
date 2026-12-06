@@ -24,13 +24,16 @@ var (
 
 // Options controls first-stage candidate filtering.
 type Options struct {
-	PreferredCompanies []string
-	ExcludedCompanies  []string
-	ExcludedKeywords   []string
-	ExperienceYears    *int
-	CareerSlack        int
-	MaxStaleDays       int
-	Now                time.Time
+	PreferredCompanies      []string
+	ExcludedCompanies       []string
+	ExcludedKeywords        []string
+	AllowedLocations        []string
+	ExcludedEmploymentTypes []string
+	ExcludeEntryOnly        bool
+	ExperienceYears         *int
+	CareerSlack             int
+	MaxStaleDays            int
+	Now                     time.Time
 }
 
 // Candidate pairs a surviving JobPosting with rule-derived metadata.
@@ -51,6 +54,8 @@ func Apply(postings []model.JobPosting, opts Options) []Candidate {
 	preferredSet := makeCompanySet(opts.PreferredCompanies)
 	excludedSet := makeCompanySet(opts.ExcludedCompanies)
 	excludedKeywords := normalizeLowerKeywords(opts.ExcludedKeywords)
+	allowedLocations := normalizeLowerKeywords(opts.AllowedLocations)
+	excludedEmpTypes := normalizeLowerKeywords(opts.ExcludedEmploymentTypes)
 
 	preferred := make([]Candidate, 0)
 	regular := make([]Candidate, 0, len(postings))
@@ -65,7 +70,16 @@ func Apply(postings []model.JobPosting, opts Options) []Candidate {
 		if matchesAnyKeyword(p.Title, p.Company, excludedKeywords) {
 			continue
 		}
+		if opts.ExcludeEntryOnly && p.CareerType == gamejob.CareerTypeEntry {
+			continue
+		}
 		if exceedsExperience(p.MinExperienceYears, opts.ExperienceYears, opts.CareerSlack) {
+			continue
+		}
+		if !matchesAllowedLocation(p.Location, allowedLocations) {
+			continue
+		}
+		if isExcludedEmploymentType(p.EmploymentType, excludedEmpTypes) {
 			continue
 		}
 		if IsExpired(p.ClosingDate, p.LastSeenAt, now, opts.MaxStaleDays) {
@@ -161,6 +175,82 @@ func matchesAnyKeyword(title, company string, loweredKeywords []string) bool {
 	lowerCompany := strings.ToLower(company)
 	for _, kw := range loweredKeywords {
 		if strings.Contains(lowerTitle, kw) || strings.Contains(lowerCompany, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// matchesAllowedLocation returns true when allowedLocations is empty, the
+// posting has no location recorded (lenient), or location contains any allowed
+// region prefix/substring.
+func matchesAllowedLocation(location string, allowedLocations []string) bool {
+	if len(allowedLocations) == 0 || strings.TrimSpace(location) == "" {
+		return true
+	}
+	lowerLoc := strings.ToLower(location)
+	for _, allowed := range allowedLocations {
+		if strings.Contains(lowerLoc, allowed) {
+			return true
+		}
+	}
+	return false
+}
+
+// agencyEmploymentMarkers identify recruitment channels (headhunting / staffing)
+// that should exclude the posting even when listed alongside "정규직".
+var agencyEmploymentMarkers = []string{"헤드헌팅", "파견"}
+
+// isExcludedEmploymentType drops postings whose employment type is unwanted.
+// Agency channels ("헤드헌팅", "파견") exclude the posting whenever matched.
+// Other excluded types (e.g. "계약직", "인턴") exclude the posting only when
+// every comma-separated employment option is excluded (so "정규직, 계약직" stays
+// eligible while standalone "계약직" is dropped).
+func isExcludedEmploymentType(empType string, excludedTypes []string) bool {
+	if len(excludedTypes) == 0 || strings.TrimSpace(empType) == "" {
+		return false
+	}
+
+	rawParts := strings.Split(empType, ",")
+	parts := make([]string, 0, len(rawParts))
+	for _, raw := range rawParts {
+		if t := strings.ToLower(strings.TrimSpace(raw)); t != "" {
+			parts = append(parts, t)
+		}
+	}
+	if len(parts) == 0 {
+		return false
+	}
+
+	if hasExcludedAgency(parts, excludedTypes) {
+		return true
+	}
+
+	for _, part := range parts {
+		if !containsAny(part, excludedTypes) {
+			return false
+		}
+	}
+	return true
+}
+
+func hasExcludedAgency(parts, excludedTypes []string) bool {
+	for _, agency := range agencyEmploymentMarkers {
+		if !containsAny(agency, excludedTypes) {
+			continue
+		}
+		for _, part := range parts {
+			if strings.Contains(part, agency) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func containsAny(text string, needles []string) bool {
+	for _, needle := range needles {
+		if strings.Contains(text, needle) {
 			return true
 		}
 	}

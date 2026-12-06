@@ -26,11 +26,13 @@ const (
 	browserUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " +
 		"AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 	gamejobReferer     = "https://www.gamejob.co.kr/"
-	downloadTimeout    = 15 * time.Second
-	httpRetryAttempts  = 3
-	httpRetryBaseDelay = 500 * time.Millisecond
-	maxImageBytes      = 15 << 20 // 15 MiB
-	maxRedirects       = 5
+	downloadTimeout     = 15 * time.Second
+	httpRetryAttempts   = 3
+	httpRetryBaseDelay  = 500 * time.Millisecond
+	defaultMinImageSize = 12 * 1024 // 12 KiB: skips tiny UI icons/buttons
+	maxGIFBytes         = 1 << 20   // 1 MiB: skips multi-MB animated promo GIFs
+	maxImageBytes       = 15 << 20  // 15 MiB
+	maxRedirects        = 5
 )
 
 type imageMagic struct {
@@ -53,6 +55,7 @@ var (
 	errURLNotAllowed = errors.New("image url not allowed")
 	errNotImage      = errors.New("response is not an image")
 	errImageTooLarge = errors.New("image exceeds size limit")
+	errImageTooSmall = errors.New("image below minimum useful size")
 )
 
 type statusErr struct {
@@ -65,8 +68,9 @@ func (e statusErr) Error() string { return e.msg }
 // Downloader fetches job-posting images from public HTTP(S) hosts and caches
 // them on disk while blocking private/loopback SSRF targets.
 type Downloader struct {
-	client *http.Client
-	logf   func(string, ...any)
+	client        *http.Client
+	minImageBytes int
+	logf          func(string, ...any)
 }
 
 // NewDownloader returns a Downloader configured with SSRF-safe dialing and
@@ -96,8 +100,9 @@ func NewDownloader() *Downloader {
 	}
 
 	return &Downloader{
-		client: client,
-		logf:   log.Printf,
+		client:        client,
+		minImageBytes: defaultMinImageSize,
+		logf:          log.Printf,
 	}
 }
 
@@ -151,6 +156,12 @@ func (d *Downloader) Download(ctx context.Context, rawURL string) ([]byte, strin
 			detectedExt := detectImageExt(bodyBytes, resp.Header.Get("Content-Type"))
 			if detectedExt == "" {
 				return fmt.Errorf("%w: ct=%q bytes=%d", errNotImage, resp.Header.Get("Content-Type"), len(bodyBytes))
+			}
+			if d.minImageBytes > 0 && len(bodyBytes) < d.minImageBytes {
+				return fmt.Errorf("%w: %d bytes (<%d)", errImageTooSmall, len(bodyBytes), d.minImageBytes)
+			}
+			if detectedExt == ".gif" && len(bodyBytes) > maxGIFBytes {
+				return fmt.Errorf("%w: animated gif %d bytes (>%d)", errImageTooLarge, len(bodyBytes), maxGIFBytes)
 			}
 
 			payload = bodyBytes
@@ -327,7 +338,8 @@ func isRetryableImageHTTP(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, errURLNotAllowed) || errors.Is(err, errNotImage) || errors.Is(err, errImageTooLarge) {
+	if errors.Is(err, errURLNotAllowed) || errors.Is(err, errNotImage) ||
+		errors.Is(err, errImageTooLarge) || errors.Is(err, errImageTooSmall) {
 		return false
 	}
 	var s statusErr

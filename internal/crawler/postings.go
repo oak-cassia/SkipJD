@@ -15,7 +15,8 @@ func (c *Crawler) toJobPostings(
 	postingIndexBySourceKey := make(map[string]int, len(scrapedPostings))
 	dutyCodesBySourceKey := make(map[string][]int, len(scrapedPostings))
 
-	for _, scrapedPosting := range scrapedPostings {
+	for i := range scrapedPostings {
+		scrapedPosting := &scrapedPostings[i]
 		dutyCodesBySourceKey[scrapedPosting.SourceKey] = gamejob.NormalizeDutyCodes(
 			append(dutyCodesBySourceKey[scrapedPosting.SourceKey], scrapedPosting.DutyCode),
 		)
@@ -33,6 +34,9 @@ func (c *Crawler) toJobPostings(
 			URL:                scrapedPosting.URL,
 			ClosingDate:        scrapedPosting.ClosingDate,
 			MinExperienceYears: &minExp,
+			CareerType:         scrapedPosting.CareerType,
+			Location:           scrapedPosting.Location,
+			EmploymentType:     scrapedPosting.EmploymentType,
 			FirstSeenAt:        seenAt,
 			LastSeenAt:         seenAt,
 		})

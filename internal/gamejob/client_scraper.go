@@ -52,6 +52,14 @@ var dutyCodeLabels = map[int]string{
 	DutyServer: "서버",
 }
 
+// Career type labels parsed from gamejob's experience span.
+const (
+	CareerTypeEntry       = "신입"
+	CareerTypeExperienced = "경력"
+	CareerTypeBoth        = "신입·경력"
+	CareerTypeAny         = "무관"
+)
+
 // defaultDutyCodes is the curated duty-code set in crawl order.
 var defaultDutyCodes = []int{DutyClient, DutyMobile, DutyServer, DutyAI}
 
@@ -66,6 +74,17 @@ var (
 
 	legalEntitySuffixes = []string{"㈜", "(주)", "㈔"}
 	legalEntityPrefixes = []string{"주식회사 ", "주식회사", "(주)", "㈜", "㈔"}
+
+	employmentTypeMarkers = []string{
+		"정규직", "계약직", "인턴", "파견", "헤드헌팅", "프리랜서",
+		"위촉직", "아르바이트", "알바", "병역특례", "산업기능요원",
+		"전문연구요원", "연수생", "교육생", "전환형",
+	}
+	locationPrefixes = []string{
+		"서울", "경기", "인천", "부산", "대구", "대전", "광주", "울산", "세종",
+		"강원", "충북", "충남", "전북", "전남", "경북", "경남", "제주",
+		"해외", "재택", "전국",
+	}
 )
 
 type ScrapedPosting struct {
@@ -76,6 +95,9 @@ type ScrapedPosting struct {
 	URL                string    `json:"url"`
 	ClosingDate        string    `json:"closing_date"`
 	MinExperienceYears int       `json:"min_experience_years"`
+	CareerType         string    `json:"career_type,omitempty"`
+	Location           string    `json:"location,omitempty"`
+	EmploymentType     string    `json:"employment_type,omitempty"`
 	ObservedDate       time.Time `json:"observed_date"`
 }
 
@@ -99,12 +121,14 @@ type listPage struct {
 }
 
 type listRow struct {
-	company     string
-	title       string
-	url         string
-	expText     string
-	closingDate string
-	modifyText  string
+	company        string
+	title          string
+	url            string
+	expText        string
+	location       string
+	employmentType string
+	closingDate    string
+	modifyText     string
 }
 
 type Option func(*ClientScraper)
@@ -201,7 +225,8 @@ func (s *ClientScraper) scrapePage(ctx context.Context, dutyCode int, page int, 
 	var postings []ScrapedPosting
 	stop := false
 
-	for _, row := range parsedPage.rows {
+	for i := range parsedPage.rows {
+		row := &parsedPage.rows[i]
 		observedDate, err := s.parseObservedDate(todayDate, row.modifyText)
 		if err != nil {
 			return nil, false, false, err
@@ -219,6 +244,9 @@ func (s *ClientScraper) scrapePage(ctx context.Context, dutyCode int, page int, 
 			ClosingDate:        row.closingDate,
 			URL:                row.url,
 			MinExperienceYears: parseMinExperienceYears(row.expText),
+			CareerType:         parseCareerType(row.expText),
+			Location:           row.location,
+			EmploymentType:     row.employmentType,
 			ObservedDate:       observedDate,
 		}
 		if opts.Stop != nil && opts.Stop(scrapedPosting) {
@@ -381,11 +409,7 @@ func (s *ClientScraper) parseListPage(htmlText string, currentPage int) (listPag
 		}
 		company := NormalizeCompanyName(rawCompany)
 
-		expNode := findFirst(tds[1], func(node *html.Node) bool {
-			return isElement(node, "span") && hasAncestor(node, func(ancestor *html.Node) bool {
-				return isElement(ancestor, "p") && hasClass(ancestor, "info")
-			})
-		})
+		expText, location, employmentType := parseInfoSpans(tds[1])
 		closingNode := findFirst(tds[2], func(node *html.Node) bool {
 			return isElement(node, "span") && hasClass(node, "date")
 		})
@@ -394,12 +418,14 @@ func (s *ClientScraper) parseListPage(htmlText string, currentPage int) (listPag
 		})
 
 		rows = append(rows, listRow{
-			company:     company,
-			title:       normalizeSpace(textContent(titleLink)),
-			url:         postingURL,
-			expText:     normalizeSpace(textContent(expNode)),
-			closingDate: normalizeSpace(textContent(closingNode)),
-			modifyText:  normalizeSpace(textContent(modifyNode)),
+			company:        company,
+			title:          normalizeSpace(textContent(titleLink)),
+			url:            postingURL,
+			expText:        expText,
+			location:       location,
+			employmentType: employmentType,
+			closingDate:    normalizeSpace(textContent(closingNode)),
+			modifyText:     normalizeSpace(textContent(modifyNode)),
 		})
 	}
 
@@ -455,6 +481,78 @@ func (s *ClientScraper) parseObservedDate(todayDate time.Time, modifyText string
 	}
 
 	return time.Time{}, fmt.Errorf("unsupported modify date format: %q", modifyText)
+}
+
+func parseCareerType(expText string) string {
+	normalized := normalizeSpace(expText)
+	if normalized == "" {
+		return ""
+	}
+	hasEntry := strings.Contains(normalized, "신입")
+	hasExp := strings.Contains(normalized, "경력")
+	if strings.Contains(normalized, "무관") {
+		return CareerTypeAny
+	}
+	switch {
+	case hasEntry && hasExp:
+		return CareerTypeBoth
+	case hasEntry:
+		return CareerTypeEntry
+	case hasExp:
+		return CareerTypeExperienced
+	default:
+		return ""
+	}
+}
+
+func parseInfoSpans(td *html.Node) (expText, location, employmentType string) {
+	infoP := findFirst(td, func(node *html.Node) bool {
+		return isElement(node, "p") && hasClass(node, "info")
+	})
+	if infoP == nil {
+		return "", "", ""
+	}
+
+	spans := childElementsByTag(infoP, "span")
+	for idx, span := range spans {
+		text := normalizeSpace(textContent(span))
+		if text == "" {
+			continue
+		}
+		if idx == 0 {
+			expText = text
+			continue
+		}
+		if employmentType == "" && looksLikeEmploymentType(text) {
+			employmentType = text
+			continue
+		}
+		if location == "" && looksLikeLocation(text) {
+			location = text
+		}
+	}
+	return expText, location, employmentType
+}
+
+func looksLikeEmploymentType(text string) bool {
+	for _, marker := range employmentTypeMarkers {
+		if strings.Contains(text, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func looksLikeLocation(text string) bool {
+	if strings.Contains(text, ">") {
+		return true
+	}
+	for _, prefix := range locationPrefixes {
+		if strings.HasPrefix(text, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func parseMinExperienceYears(expText string) int {

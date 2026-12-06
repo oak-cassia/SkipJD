@@ -36,6 +36,38 @@ var imageHostBlocklist = []string{
 	"cdninstagram.com",
 }
 
+// imagePathNoiseTokens drops obvious UI button / spacer images (e.g. "jiwonhagi.jpg").
+var imagePathNoiseTokens = []string{
+	"jiwonhagi",
+	"apply_btn",
+	"btn_apply",
+	"/btn_",
+	"spacer.gif",
+	"blank.gif",
+}
+
+// promoLinkHostBlocklist drops promotional SNS / blog links from extracted [링크]
+// lines so they do not burn tokens during evaluation.
+var promoLinkHostBlocklist = []string{
+	"youtube.com",
+	"youtu.be",
+	"instagram.com",
+	"facebook.com",
+	"twitter.com",
+	"x.com",
+	"tiktok.com",
+	"blog.naver.com",
+	"blog.krafton.com",
+	"linkedin.com",
+}
+
+// boilerplateLines are gamejob iframe wrapper lines repeated verbatim on postings.
+var boilerplateLines = map[string]struct{}{
+	"채용공고 상세페이지": {},
+	"지원하기":       {},
+	"-":          {},
+}
+
 type DetailContent struct {
 	TextContent string
 	ImageURLs   []string
@@ -306,6 +338,12 @@ func isBlockedImage(node *html.Node, src string) bool {
 			return true
 		}
 	}
+	lowerPath := strings.ToLower(parsed.Path)
+	for _, token := range imagePathNoiseTokens {
+		if strings.Contains(lowerPath, token) {
+			return true
+		}
+	}
 	return false
 }
 
@@ -318,7 +356,20 @@ func parseDimension(raw string) int {
 }
 
 func isExternalLink(href string) bool {
-	return strings.HasPrefix(href, "http://") || strings.HasPrefix(href, "https://")
+	if !strings.HasPrefix(href, "http://") && !strings.HasPrefix(href, "https://") {
+		return false
+	}
+	parsed, err := url.Parse(href)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(parsed.Hostname())
+	for _, blocked := range promoLinkHostBlocklist {
+		if host == blocked || strings.HasSuffix(host, "."+blocked) {
+			return false
+		}
+	}
+	return true
 }
 
 func normalizeMultilineText(raw string) string {
@@ -327,6 +378,9 @@ func normalizeMultilineText(raw string) string {
 	for _, line := range lines {
 		trimmed := strings.Join(strings.Fields(line), " ")
 		if trimmed == "" {
+			continue
+		}
+		if _, isNoise := boilerplateLines[trimmed]; isNoise {
 			continue
 		}
 		out = append(out, trimmed)

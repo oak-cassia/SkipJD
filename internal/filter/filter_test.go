@@ -25,24 +25,34 @@ func TestApplyFiltersExcludedExperienceExpiredAndPrioritizesPreferred(t *testing
 		{ID: 6, Company: "오래된상시", MinExperienceYears: intPtr(0), ClosingDate: "상시", LastSeenAt: now.AddDate(0, 0, -45)},
 		{ID: 7, Company: "한국인공지능게임협", Title: "게임 부트캠프 취업생 모집", MinExperienceYears: intPtr(0), ClosingDate: "채용시", LastSeenAt: recent},
 		{ID: 8, Company: "컴투스", Title: "3D 캐릭터 모델러 채용", MinExperienceYears: intPtr(3), ClosingDate: "상시", LastSeenAt: recent},
+		{ID: 9, Company: "네오플", Title: "클라이언트 프로그래머", Location: "제주 > 제주시", EmploymentType: "정규직", MinExperienceYears: intPtr(2), ClosingDate: "상시", LastSeenAt: recent},
+		{ID: 10, Company: "에이전시", Title: "서버 개발자", Location: "서울 > 강남구", EmploymentType: "정규직, 헤드헌팅", MinExperienceYears: intPtr(2), ClosingDate: "상시", LastSeenAt: recent},
+		{ID: 11, Company: "계약게임즈", Title: "서버 개발자", Location: "서울 > 강남구", EmploymentType: "계약직", MinExperienceYears: intPtr(2), ClosingDate: "상시", LastSeenAt: recent},
+		{ID: 12, Company: "신입전용사", Title: "신입 클라이언트", CareerType: "신입", Location: "서울 > 구로구", EmploymentType: "정규직", MinExperienceYears: intPtr(0), ClosingDate: "상시", LastSeenAt: recent},
+		{ID: 13, Company: "혼합고용사", Title: "서버 개발자", CareerType: "신입·경력", Location: "경기 > 성남시", EmploymentType: "정규직, 계약직", MinExperienceYears: intPtr(2), ClosingDate: "상시", LastSeenAt: recent},
 	}
 
 	got := Apply(postings, Options{
-		PreferredCompanies: []string{"크래프톤"},
-		ExcludedCompanies:  []string{"제외회사"},
-		ExcludedKeywords:   []string{"부트캠프", "모델러"},
-		ExperienceYears:    intPtr(3),
-		CareerSlack:        3,
-		MaxStaleDays:       30,
-		Now:                now,
+		PreferredCompanies:      []string{"크래프톤"},
+		ExcludedCompanies:       []string{"제외회사"},
+		ExcludedKeywords:        []string{"부트캠프", "모델러"},
+		AllowedLocations:        []string{"서울", "경기"},
+		ExcludedEmploymentTypes: []string{"헤드헌팅", "계약직", "파견"},
+		ExcludeEntryOnly:        true,
+		ExperienceYears:         intPtr(3),
+		CareerSlack:             3,
+		MaxStaleDays:            30,
+		Now:                     now,
 	})
 
-	require.Len(t, got, 2)
+	require.Len(t, got, 3)
 	// Preferred company comes first despite appearing later in input.
 	assert.Equal(t, uint(5), got[0].Posting.ID)
 	assert.True(t, got[0].IsPreferredCompany)
 	assert.Equal(t, uint(1), got[1].Posting.ID)
 	assert.False(t, got[1].IsPreferredCompany)
+	// ID 13 ("정규직, 계약직" + "신입·경력" + "경기") stays eligible.
+	assert.Equal(t, uint(13), got[2].Posting.ID)
 }
 
 func TestIsExpiredHandlesKoreanFormatsAndRollover(t *testing.T) {

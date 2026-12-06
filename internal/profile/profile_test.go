@@ -32,6 +32,10 @@ func TestWriteTemplateAndLoad(t *testing.T) {
 	assert.Equal(t, 10, prof.EffectiveTopN())
 	assert.Equal(t, 30, prof.EffectiveMaxStaleDays())
 	assert.Contains(t, prof.ExcludedKeywords, "부트캠프")
+	assert.Contains(t, prof.ExcludedKeywords, "designer")
+	assert.Equal(t, []string{"서울", "경기", "재택"}, prof.AllowedLocations)
+	assert.Contains(t, prof.ExcludedEmploymentTypes, "헤드헌팅")
+	assert.False(t, prof.ExcludeEntryOnly)
 	assert.Equal(t, []string{filepath.Join(dir, "resume.md")}, prof.ResumeFiles)
 }
 
