@@ -39,7 +39,7 @@
 ### 사전 준비
 
 - **Go 1.26+**
-- 메일 발송 시 프로젝트 루트 `.env`에 SMTP 설정:
+- 메일 발송 시 프로젝트 루트 `.env` 또는 `~/.skipjd/.env`에 SMTP 설정 (어느 디렉토리에서 실행해도 `~/.skipjd/.env`를 폴백으로 읽습니다):
 
   ```env
   SMTP_HOST=smtp.gmail.com
@@ -60,16 +60,22 @@ go install ./cmd/skipjd
 skipjd init
 ```
 
-생성된 `~/.skipjd/profile.yaml`을 열어 이메일, 직무 코드(`1=클라, 3=서버, 16=AI`), 경력 연차, 선호/제외 회사, 이력서 경로(`resume_files`)를 수정합니다.
+생성된 `~/.skipjd/profile.yaml`을 열어 이메일, 직무 코드(`1=클라, 2=모바일, 16=서버, 3=AI`), 경력 연차, 선호/제외 회사, 제외 키워드, 이력서 경로(`resume_files`)를 수정합니다.
 
 ### 2. 수집 → 후보 확인 → 메일 발송
 
 ```sh
-# 1) 게임잡 증분 수집
+# 1) 게임잡 증분 수집 (신규/갱신 건수 출력 + 본문 누락 최근 공고 자동 백필)
 skipjd crawl
 
-# 2) 1차 필터 통과 후보 확인 (+ 이미지 로컬 캐시)
+# (선택) DB 수집 현황 및 현재 미열람 후보 건수 요약
+skipjd status
+
+# 2) 1차 필터 통과 후보 확인 (기본: 이미지 리뷰가 필요한 공고만 다운로드, --all-images로 전체 가능)
 skipjd pending --download-images --format json --limit 30
+
+# (선택) 특정 공고 본문·이미지 경로 바로 보기
+skipjd show 42
 
 # 3) 평가 결과 JSON으로 메일 미리보기 (발송·로그 기록 안 함)
 skipjd notify --eval-file eval.json --dry-run --html-out /tmp/preview.html
@@ -77,8 +83,12 @@ skipjd notify --eval-file eval.json --dry-run --html-out /tmp/preview.html
 # 4) 실제 HTML 이메일 발송 + sent/skipped 이력 기록
 skipjd notify --eval-file eval.json
 
-# (선택) 메일 없이 특정 공고 ID만 열람 완료 처리
+# (선택) 메일 없이 특정 공고 ID만 열람 완료 처리 / 처리 완료·만료 이미지 캐시 정리
 skipjd mark-seen 101 102
+skipjd prune
+
+# (선택) 매일 아침 08:30 자동 크롤링용 macOS launchd plist 생성
+skipjd schedule --hour 8 --minute 30 --out ~/Library/LaunchAgents/com.skipjd.crawl.plist
 ```
 
 ### 3. Agent Skill로 자동화하기
@@ -92,7 +102,7 @@ skipjd mark-seen 101 102
 
 ```
 cmd/
-  skipjd/          단일 통합 CLI (init, crawl, pending, notify, mark-seen)
+  skipjd/          단일 통합 CLI (init, crawl, pending, notify, mark-seen, status, show, prune, schedule)
 .agents/skills/
   skipjd/          1-Pass 멀티모달 에이전트 스킬 (SKILL.md)
 internal/

@@ -24,22 +24,23 @@ func TestWriteTemplateAndLoad(t *testing.T) {
 	prof, err := Load(path)
 	require.NoError(t, err)
 	assert.Equal(t, "you@example.com", prof.Email)
-	assert.Equal(t, []int{1, 3}, prof.DutyCodes)
+	assert.Equal(t, []int{1, 2, 16}, prof.DutyCodes)
 	require.NotNil(t, prof.ExperienceYears)
 	assert.Equal(t, 3, *prof.ExperienceYears)
 	assert.Equal(t, 3, prof.EffectiveCareerSlack())
 	assert.Equal(t, 60, prof.EffectiveMinFitScore())
 	assert.Equal(t, 10, prof.EffectiveTopN())
 	assert.Equal(t, 30, prof.EffectiveMaxStaleDays())
+	assert.Contains(t, prof.ExcludedKeywords, "부트캠프")
 	assert.Equal(t, []string{filepath.Join(dir, "resume.md")}, prof.ResumeFiles)
 }
 
-func TestLoadNormalizesCompaniesAndSupportsZeroThresholds(t *testing.T) {
+func TestLoadNormalizesCompaniesKeywordsAndZeroThresholds(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "profile.yaml")
 	content := `
 email: "dev@example.com"
-duty_codes: [16, 1, 16]
+duty_codes: [3, 1, 16, 16]
 experience_years: 0
 career_slack: 0
 preferred_companies:
@@ -48,6 +49,10 @@ preferred_companies:
   - "옴니크래프트랩스㈜(크래프톤 계열회사)"
 excluded_companies:
   - "(주)스팸회사"
+excluded_keywords:
+  - " 부트캠프 "
+  - "QA"
+  - "qa"
 min_fit_score: 0
 `
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
@@ -55,13 +60,14 @@ min_fit_score: 0
 	prof, err := Load(path)
 	require.NoError(t, err)
 
-	assert.Equal(t, []int{1, 16}, prof.DutyCodes)
+	assert.Equal(t, []int{1, 16, 3}, prof.DutyCodes)
 	require.NotNil(t, prof.ExperienceYears)
 	assert.Equal(t, 0, *prof.ExperienceYears)
 	assert.Equal(t, 0, prof.EffectiveCareerSlack())
 	assert.Equal(t, 0, prof.EffectiveMinFitScore())
 	assert.Equal(t, []string{"넵튠", "옴니크래프트랩스"}, prof.PreferredCompanies)
 	assert.Equal(t, []string{"스팸회사"}, prof.ExcludedCompanies)
+	assert.Equal(t, []string{"부트캠프", "QA"}, prof.ExcludedKeywords)
 }
 
 func TestLoadRejectsInvalidValues(t *testing.T) {

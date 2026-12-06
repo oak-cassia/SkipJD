@@ -35,7 +35,7 @@ skipjd crawl
 skipjd pending --download-images --format json --limit 30
 ```
 
-- 직무 코드(`duty_codes`), 기발송 이력(`user_notification_logs`), 제외 회사(`excluded_companies`), 경력 상한(`experience_years + career_slack`), 마감일/만료 여부를 무료 규칙으로 먼저 걸러냅니다.
+- 직무 코드(`duty_codes`: `1=클라, 2=모바일, 16=서버, 3=AI`), 기발송 이력(`user_notification_logs`), 제외 회사(`excluded_companies`), 제외 키워드(`excluded_keywords`), 경력 상한(`experience_years + career_slack`), 마감일/만료 여부를 무료 규칙으로 먼저 걸러냅니다.
 - `total == 0`이면 사용자에게 "새로 평가할 후보 공고가 없습니다."라고 알리고 종료합니다.
 
 ### 3단계: 이력서 확인
@@ -47,7 +47,9 @@ skipjd pending --download-images --format json --limit 30
 
 각 `postings[]` 항목에 대해:
 1. `body_text`를 읽습니다.
-2. `image_paths`에 로컬 캐시된 이미지 파일이 있으면 **직접 이미지 파일을 읽어** 본문과 함께 종합 이해합니다(별도 OCR 도구 호출 금지).
+2. 이미지 확인 규칙 (별도 OCR 도구 호출 금지):
+   - **`needs_image_review == true`**이거나 `body_text`에 지원자격·담당업무가 부족하면 `image_paths`에 캐시된 이미지 파일을 **반드시 직접 읽어** 본문과 함께 종합 평가합니다.
+   - `needs_image_review == false`이면서 `body_text`에 담당업무·자격요건·우대사항이 이미 충분히 기재된 경우, 첨부 이미지는 대부분 기업 로고/헤더 배너이므로 컨텍스트 절약을 위해 생략할 수 있습니다.
 3. 아래 채점 기준에 따라 객관적으로 평가합니다:
    - **85 ~ 100**: 핵심 기술 스택·경력 연차·도메인이 강하게 일치 (적극 지원 추천)
    - **70 ~ 84**: 주요 자격요건 충족, 일부 우대사항만 보완 필요 (지원 권장)
@@ -89,7 +91,7 @@ skipjd pending --download-images --format json --limit 30
   ```sh
   skipjd notify --eval-file /tmp/skipjd-eval.json --dry-run
   ```
-- 발송 완료 후 임시 파일(`/tmp/skipjd-eval.json`)은 정리합니다.
+- 발송 완료 후 임시 파일(`/tmp/skipjd-eval.json`)을 정리하고, 필요 시 `skipjd prune`으로 처리 완료된 공고의 캐시 이미지를 정리합니다.
 
 ### 7단계: 사용자 브리핑
 

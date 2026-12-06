@@ -42,6 +42,7 @@ type PendingPosting struct {
 	MinExperienceYears *int     `json:"min_experience_years,omitempty"`
 	DutyCodes          []int    `json:"duty_codes,omitempty"`
 	IsPreferredCompany bool     `json:"is_preferred_company"`
+	NeedsImageReview   bool     `json:"needs_image_review"`
 	BodyText           string   `json:"body_text,omitempty"`
 	ImageURLs          []string `json:"image_urls,omitempty"`
 	ImagePaths         []string `json:"image_paths,omitempty"`

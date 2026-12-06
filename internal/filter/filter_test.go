@@ -23,11 +23,14 @@ func TestApplyFiltersExcludedExperienceExpiredAndPrioritizesPreferred(t *testing
 		{ID: 4, Company: "마감회사", MinExperienceYears: intPtr(2), ClosingDate: "~12/01(화)", LastSeenAt: recent},
 		{ID: 5, Company: "㈜크래프톤", MinExperienceYears: intPtr(5), ClosingDate: "~12/20(일)", LastSeenAt: recent},
 		{ID: 6, Company: "오래된상시", MinExperienceYears: intPtr(0), ClosingDate: "상시", LastSeenAt: now.AddDate(0, 0, -45)},
+		{ID: 7, Company: "한국인공지능게임협", Title: "게임 부트캠프 취업생 모집", MinExperienceYears: intPtr(0), ClosingDate: "채용시", LastSeenAt: recent},
+		{ID: 8, Company: "컴투스", Title: "3D 캐릭터 모델러 채용", MinExperienceYears: intPtr(3), ClosingDate: "상시", LastSeenAt: recent},
 	}
 
 	got := Apply(postings, Options{
 		PreferredCompanies: []string{"크래프톤"},
 		ExcludedCompanies:  []string{"제외회사"},
+		ExcludedKeywords:   []string{"부트캠프", "모델러"},
 		ExperienceYears:    intPtr(3),
 		CareerSlack:        3,
 		MaxStaleDays:       30,

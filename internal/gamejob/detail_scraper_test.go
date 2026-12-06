@@ -2,9 +2,8 @@ package gamejob
 
 import (
 	"context"
+	"io"
 	"net/http"
-	"net/http/httptest"
-	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -41,6 +40,36 @@ func TestExtractDetailTextHeavyKeepsTextAndFiltersNoiseImage(t *testing.T) {
 
 	assert.Equal(t, []string{"https://careers.smilegate.com/img/header_lostark.png"}, content.ImageURLs,
 		"YouTube thumbnail should be filtered by blocklist")
+}
+
+func TestExtractDetailSeparatesListItemsAndHeadings(t *testing.T) {
+	raw := `<html><body><h3>지원 자격</h3><ul><li>Unity 3년 이상</li><li>C# 숙련</li></ul><table><tr><th>경력</th><td>3년+</td></tr></table></body></html>`
+	doc, err := html.Parse(strings.NewReader(raw))
+	require.NoError(t, err)
+
+	content := ExtractDetail(doc)
+	assert.Equal(t, "지원 자격\nUnity 3년 이상\nC# 숙련\n경력 3년+", content.TextContent)
+}
+
+func TestExtractDetailAndMergeDeduplicatesImages(t *testing.T) {
+	raw := `<html><body><img src="https://imgs.gamejob.co.kr/a.png"><img src="https://imgs.gamejob.co.kr/a.png"><img src="https://imgs.gamejob.co.kr/b.png"></body></html>`
+	doc, err := html.Parse(strings.NewReader(raw))
+	require.NoError(t, err)
+
+	primary := ExtractDetail(doc)
+	assert.Equal(t, []string{
+		"https://imgs.gamejob.co.kr/a.png",
+		"https://imgs.gamejob.co.kr/b.png",
+	}, primary.ImageURLs)
+
+	merged := mergeDetails(primary, DetailContent{
+		ImageURLs: []string{"https://imgs.gamejob.co.kr/b.png", "https://imgs.gamejob.co.kr/c.png"},
+	})
+	assert.Equal(t, []string{
+		"https://imgs.gamejob.co.kr/a.png",
+		"https://imgs.gamejob.co.kr/b.png",
+		"https://imgs.gamejob.co.kr/c.png",
+	}, merged.ImageURLs)
 }
 
 func TestExtractDetailImageHeavyKeepsShortRequiredText(t *testing.T) {
@@ -81,30 +110,26 @@ func TestIsBlockedImageDropsTrackingPixel(t *testing.T) {
 
 func TestDetailScraperFetchesBothIframesAndMerges(t *testing.T) {
 	var paths []string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		paths = append(paths, r.URL.Path)
-		assert.Equal(t, "278459", r.URL.Query().Get("gno"))
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			paths = append(paths, r.URL.Path)
+			assert.Equal(t, "278459", r.URL.Query().Get("gno"))
 
-		switch r.URL.Path {
-		case "/Recruit/GI_Read_Comt_Ifrm":
-			body, err := os.ReadFile("testdata/detail_image.html")
-			require.NoError(t, err)
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(body)
-		case "/Recruit/GI_Read_GI_Comment_Ifrm":
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`<html><body>[지원자격]<br>5년 이상의 서버 개발 경험</body></html>`))
-		default:
-			t.Fatalf("unexpected path: %s", r.URL.Path)
-		}
-	}))
-	defer server.Close()
+			switch r.URL.Path {
+			case "/Recruit/GI_Read_Comt_Ifrm":
+				body, err := os.ReadFile("testdata/detail_image.html")
+				require.NoError(t, err)
+				return htmlResponse(r, string(body)), nil
+			case "/Recruit/GI_Read_GI_Comment_Ifrm":
+				return htmlResponse(r, `<html><body>[지원자격]<br>5년 이상의 서버 개발 경험</body></html>`), nil
+			default:
+				t.Fatalf("unexpected path: %s", r.URL.Path)
+				return nil, nil
+			}
+		}),
+	}
 
-	scraper := NewDetailScraper_Must(server.Client())
-	parsed, err := url.Parse(server.URL)
-	require.NoError(t, err)
-	scraper.baseURL = parsed
-
+	scraper := NewDetailScraper_Must(client)
 	content, err := scraper.Scrape(context.Background(),
 		"https://www.gamejob.co.kr/Recruit/GI_Read/View?GI_No=278459")
 	require.NoError(t, err)
@@ -120,33 +145,29 @@ func TestDetailScraperFetchesBothIframesAndMerges(t *testing.T) {
 
 func TestDetailScraperRetriesOnTransient5xx(t *testing.T) {
 	var primaryAttempts, secondaryAttempts int
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/Recruit/GI_Read_Comt_Ifrm":
-			primaryAttempts++
-			if primaryAttempts < 3 {
-				w.WriteHeader(http.StatusServiceUnavailable)
-				return
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/Recruit/GI_Read_Comt_Ifrm":
+				primaryAttempts++
+				if primaryAttempts < 3 {
+					return statusResponse(r, http.StatusServiceUnavailable), nil
+				}
+				body, err := os.ReadFile("testdata/detail_image.html")
+				require.NoError(t, err)
+				return htmlResponse(r, string(body)), nil
+			case "/Recruit/GI_Read_GI_Comment_Ifrm":
+				secondaryAttempts++
+				return htmlResponse(r, `<html><body>5년 이상</body></html>`), nil
+			default:
+				t.Fatalf("unexpected path: %s", r.URL.Path)
+				return nil, nil
 			}
-			body, err := os.ReadFile("testdata/detail_image.html")
-			require.NoError(t, err)
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(body)
-		case "/Recruit/GI_Read_GI_Comment_Ifrm":
-			secondaryAttempts++
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`<html><body>5년 이상</body></html>`))
-		default:
-			t.Fatalf("unexpected path: %s", r.URL.Path)
-		}
-	}))
-	defer server.Close()
+		}),
+	}
 
-	scraper := NewDetailScraper_Must(server.Client())
-	scraper.attemptTimeout = 2 * time.Second // tighten so test is fast even on retry path
-	parsed, err := url.Parse(server.URL)
-	require.NoError(t, err)
-	scraper.baseURL = parsed
+	scraper := NewDetailScraper_Must(client)
+	scraper.attemptTimeout = 2 * time.Second
 
 	content, err := scraper.Scrape(context.Background(),
 		"https://www.gamejob.co.kr/Recruit/GI_Read/View?GI_No=278459")
@@ -157,30 +178,37 @@ func TestDetailScraperRetriesOnTransient5xx(t *testing.T) {
 }
 
 func TestDetailScraperGracefullyFallsBackWhenSecondaryIframeFails(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/Recruit/GI_Read_Comt_Ifrm":
-			body, err := os.ReadFile("testdata/detail_image.html")
-			require.NoError(t, err)
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(body)
-		case "/Recruit/GI_Read_GI_Comment_Ifrm":
-			w.WriteHeader(http.StatusInternalServerError)
-		default:
-			t.Fatalf("unexpected path: %s", r.URL.Path)
-		}
-	}))
-	defer server.Close()
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/Recruit/GI_Read_Comt_Ifrm":
+				body, err := os.ReadFile("testdata/detail_image.html")
+				require.NoError(t, err)
+				return htmlResponse(r, string(body)), nil
+			case "/Recruit/GI_Read_GI_Comment_Ifrm":
+				return statusResponse(r, http.StatusInternalServerError), nil
+			default:
+				t.Fatalf("unexpected path: %s", r.URL.Path)
+				return nil, nil
+			}
+		}),
+	}
 
-	scraper := NewDetailScraper_Must(server.Client())
-	parsed, err := url.Parse(server.URL)
-	require.NoError(t, err)
-	scraper.baseURL = parsed
-
+	scraper := NewDetailScraper_Must(client)
 	content, err := scraper.Scrape(context.Background(),
 		"https://www.gamejob.co.kr/Recruit/GI_Read/View?GI_No=278459")
 	require.NoError(t, err)
 	assert.Contains(t, content.TextContent, "사전 과제")
+}
+
+func statusResponse(req *http.Request, code int) *http.Response {
+	return &http.Response{
+		StatusCode: code,
+		Status:     http.StatusText(code),
+		Header:     make(http.Header),
+		Body:       io.NopCloser(strings.NewReader("")),
+		Request:    req,
+	}
 }
 
 func loadFixture(t *testing.T, name string) *html.Node {

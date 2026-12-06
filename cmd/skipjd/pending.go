@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"skipjd/internal/batch"
 	"skipjd/internal/cmdutil"
@@ -26,7 +27,8 @@ func runPending(args []string) error {
 	profileFlag := fs.String("profile", "", "path to profile.yaml (default: ~/.skipjd/profile.yaml)")
 	source := fs.String("source", gamejob.SourceName, "JD source key")
 	limit := fs.Int("limit", 30, "max pending postings to output (0 = unlimited)")
-	downloadImages := fs.Bool("download-images", false, "download posting images to local cache for 1-pass multimodal inspection")
+	downloadImages := fs.Bool("download-images", false, "download images for postings needing image review (short body)")
+	allImages := fs.Bool("all-images", false, "with --download-images, also download images for full-text postings")
 	imageCacheDir := fs.String("image-cache-dir", "", "directory for cached posting images (default: ~/.skipjd/cache/images)")
 	imageWorkers := fs.Int("image-workers", 4, "concurrent image download workers")
 	format := fs.String("format", "json", "output format: json or text")
@@ -72,6 +74,7 @@ func runPending(args []string) error {
 	filtered := filter.Apply(unsent, filter.Options{
 		PreferredCompanies: prof.PreferredCompanies,
 		ExcludedCompanies:  prof.ExcludedCompanies,
+		ExcludedKeywords:   prof.ExcludedKeywords,
 		ExperienceYears:    prof.ExperienceYears,
 		CareerSlack:        prof.EffectiveCareerSlack(),
 		MaxStaleDays:       prof.EffectiveMaxStaleDays(),
@@ -109,6 +112,7 @@ func runPending(args []string) error {
 		for j := range imgRows {
 			imgURLs = append(imgURLs, imgRows[j].ImageURL)
 		}
+		bodyText := bodies[p.ID].Text
 		items[i] = eval.PendingPosting{
 			ID:                 p.ID,
 			Title:              p.Title,
@@ -118,7 +122,8 @@ func runPending(args []string) error {
 			MinExperienceYears: p.MinExperienceYears,
 			DutyCodes:          dutiesByID[p.ID],
 			IsPreferredCompany: c.IsPreferredCompany,
-			BodyText:           bodies[p.ID].Text,
+			NeedsImageReview:   len(imgURLs) > 0 && utf8.RuneCountInString(bodyText) < shortBodyRuneThreshold,
+			BodyText:           bodyText,
 			ImageURLs:          imgURLs,
 		}
 	}
@@ -135,6 +140,9 @@ func runPending(args []string) error {
 		}
 		batch.Run(ctx, indices, *imageWorkers, func(egCtx context.Context, idx int) {
 			if len(items[idx].ImageURLs) == 0 {
+				return
+			}
+			if !items[idx].NeedsImageReview && !*allImages {
 				return
 			}
 			items[idx].ImagePaths = dl.CachePostingImages(egCtx, cacheDir, items[idx].ID, items[idx].ImageURLs)
@@ -169,6 +177,8 @@ func runPending(args []string) error {
 	}
 }
 
+const shortBodyRuneThreshold = 400
+
 func resolveImageCacheDir(flagVal string) (string, error) {
 	if strings.TrimSpace(flagVal) != "" {
 		return config.ExpandPath(flagVal)
@@ -190,6 +200,7 @@ func renderPendingText(out eval.PendingOutput) {
 		}
 		fmt.Printf("\n[%d] id=%d | %s%s | %s (%s)\n", i+1, p.ID, p.Company, pref, p.Title, p.ClosingDate)
 		fmt.Printf("    URL: %s\n", p.URL)
-		fmt.Printf("    body=%d chars, images=%d (cached=%d)\n", len([]rune(p.BodyText)), len(p.ImageURLs), len(p.ImagePaths))
+		fmt.Printf("    body=%d chars, images=%d (cached=%d, image_review=%v)\n",
+			utf8.RuneCountInString(p.BodyText), len(p.ImageURLs), len(p.ImagePaths), p.NeedsImageReview)
 	}
 }

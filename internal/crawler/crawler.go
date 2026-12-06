@@ -164,13 +164,21 @@ func (c *Crawler) Run(ctx context.Context) error {
 	}
 
 	postings, dutyCodesBySourceKey := c.toJobPostings(scrapedPostings, startedAt)
+	newCount, updatedCount, err := c.countNewAndUpdated(ctx, postings)
+	if err != nil {
+		return err
+	}
 	detailBySourceKey := c.enrichWithDetail(ctx, postings)
 	finishedAt := c.now().Local()
 	outputText, err := Encode(postings, dutyCodesBySourceKey)
 	if err != nil {
 		return fmt.Errorf("encode collected postings: %w", err)
 	}
-	if _, err := fmt.Fprintf(c.progressWriter(), "parsed_postings=%d enriched_postings=%d\n", len(postings), len(detailBySourceKey)); err != nil {
+	if _, err := fmt.Fprintf(
+		c.progressWriter(),
+		"parsed_postings=%d new_postings=%d updated_postings=%d enriched_postings=%d\n",
+		len(postings), newCount, updatedCount, len(detailBySourceKey),
+	); err != nil {
 		return fmt.Errorf("write progress output: %w", err)
 	}
 	if err := c.persistCrawlResults(ctx, postings, dutyCodesBySourceKey, detailBySourceKey, startedAt, finishedAt); err != nil {

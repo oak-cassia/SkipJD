@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"skipjd/internal/gamejob"
 	"skipjd/internal/model"
@@ -97,4 +98,31 @@ func (r *CrawlerRepository) GetDutyCodesByPostingIDs(ctx context.Context, postin
 		grouped[pid] = gamejob.NormalizeDutyCodes(codes)
 	}
 	return grouped, nil
+}
+
+// ListRecentPostingsMissingDetail returns postings seen on or after since that
+// have neither a JobPostingBody row nor any JobPostingImage row, ordered by
+// LastSeenAt descending. Used to backfill details after transient scrape errors.
+func (r *CrawlerRepository) ListRecentPostingsMissingDetail(
+	ctx context.Context,
+	source string,
+	since time.Time,
+	limit int,
+) ([]model.JobPosting, error) {
+	postings := make([]model.JobPosting, 0)
+	query := r.db.WithContext(ctx).
+		Model(&model.JobPosting{}).
+		Joins("LEFT JOIN job_posting_bodies ON job_posting_bodies.job_posting_id = job_postings.id").
+		Joins("LEFT JOIN job_posting_images ON job_posting_images.job_posting_id = job_postings.id").
+		Where("job_postings.source = ? AND job_postings.last_seen_at >= ?", source, since).
+		Where("job_posting_bodies.id IS NULL AND job_posting_images.id IS NULL").
+		Order("job_postings.last_seen_at DESC").
+		Order("job_postings.id DESC")
+	if limit > 0 {
+		query = query.Limit(limit)
+	}
+	if err := query.Find(&postings).Error; err != nil {
+		return nil, fmt.Errorf("list postings missing detail: %w", err)
+	}
+	return postings, nil
 }

@@ -35,6 +35,9 @@ func TestBuildCollectOptionsUsesLatestFinishedAt(t *testing.T) {
 func TestBuildCollectOptionsConvertsLatestFinishedAtToKSTDate(t *testing.T) {
 	repo := &stubCrawlRunRepository{
 		latestFinishedAt: timePtr(time.Date(2026, 3, 20, 23, 30, 0, 0, time.UTC)),
+		existingKeys: map[string]struct{}{
+			"https://www.gamejob.co.kr/Recruit/GI_Read/View?GI_No=275868": {},
+		},
 	}
 	crawler := newTestCrawler(t, repo, noopCollect, func() time.Time {
 		return time.Date(2026, 3, 25, 8, 0, 0, 0, time.UTC)
@@ -63,6 +66,8 @@ func TestBuildCollectOptionsFallsBackToTwoWeeksBeforeNow(t *testing.T) {
 type stubCrawlRunRepository struct {
 	latestFinishedAt *time.Time
 	lastSource       string
+	existingKeys     map[string]struct{}
+	missingDetail    []model.JobPosting
 	upsertedPostings []model.JobPosting
 	upsertedDuties   map[string][]int
 	createdCrawlRun  *model.CrawlRun
@@ -83,6 +88,28 @@ func (r *stubCrawlRunRepository) GetLatestFinishedAtBySource(ctx context.Context
 	_ = ctx
 	r.lastSource = source
 	return r.latestFinishedAt, nil
+}
+
+func (r *stubCrawlRunRepository) GetExistingSourceKeys(ctx context.Context, source string, sourceKeys []string) (map[string]struct{}, error) {
+	_ = ctx
+	_ = source
+	out := make(map[string]struct{})
+	for _, key := range sourceKeys {
+		if _, ok := r.existingKeys[key]; ok {
+			out[key] = struct{}{}
+		}
+	}
+	return out, nil
+}
+
+func (r *stubCrawlRunRepository) ListRecentPostingsMissingDetail(ctx context.Context, source string, since time.Time, limit int) ([]model.JobPosting, error) {
+	_ = ctx
+	_ = source
+	_ = since
+	if limit > 0 && len(r.missingDetail) > limit {
+		return r.missingDetail[:limit], nil
+	}
+	return r.missingDetail, nil
 }
 
 func (r *stubCrawlRunRepository) UpsertJobPostings(ctx context.Context, postings []model.JobPosting, dutyCodesBySourceKey map[string][]int) error {
@@ -225,6 +252,9 @@ func TestRunScrapesAndPersistsResults(t *testing.T) {
 	}
 	repo := &stubCrawlRunRepository{
 		latestFinishedAt: timePtr(time.Date(2026, 3, 20, 23, 30, 0, 0, time.UTC)),
+		existingKeys: map[string]struct{}{
+			"https://www.gamejob.co.kr/Recruit/GI_Read/View?GI_No=275868": {},
+		},
 	}
 	collector := &stubCollector{postings: scrapedPostings}
 	var out bytes.Buffer
@@ -268,7 +298,7 @@ func TestRunScrapesAndPersistsResults(t *testing.T) {
 	require.NotNil(t, repo.createdCrawlRun)
 	assert.Equal(t, appName, repo.createdCrawlRun.Source)
 	assert.Contains(t, progress.String(), "collect_options last_updated=2026-03-21 today_date=2026-03-25 max_pages=10")
-	assert.Contains(t, progress.String(), "parsed_postings=2")
+	assert.Contains(t, progress.String(), "parsed_postings=2 new_postings=1 updated_postings=1")
 	assert.Contains(t, progress.String(), "crawler run persisted successfully")
 }
 
@@ -370,6 +400,34 @@ func TestRunMarksReadyForLLMWhenNoImages(t *testing.T) {
 
 	assert.Equal(t, "이 공고는 이미지가 없습니다.", repo.upsertedBodies[201])
 	assert.True(t, repo.bodyReadyForLLM[201], "body without images should be ready for LLM")
+	clearedImages, replaced := repo.replacedImages[201]
+	assert.True(t, replaced, "text-only update should sync (clear) any stale images")
+	assert.Empty(t, clearedImages)
+}
+
+func TestBackfillMissingDetailsEnrichesAndPersists(t *testing.T) {
+	repo := &stubCrawlRunRepository{
+		missingDetail: []model.JobPosting{
+			{ID: 301, SourceKey: "k301", URL: "https://www.gamejob.co.kr/Recruit/GI_Read/View?GI_No=301"},
+		},
+		idsBySourceKey: map[string]uint{"k301": 301},
+	}
+
+	c, err := newCrawler(repo, noopCollect,
+		WithDetailCollector(func(_ context.Context, _ string) (gamejob.DetailContent, error) {
+			return gamejob.DetailContent{
+				TextContent: "백필된 본문",
+				ImageURLs:   []string{"https://imgs.gamejob.co.kr/backfill.png"},
+			}, nil
+		}),
+	)
+	require.NoError(t, err)
+
+	n, err := c.BackfillMissingDetails(context.Background(), time.Now().AddDate(0, 0, -14), 50)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	assert.Equal(t, "백필된 본문", repo.upsertedBodies[301])
+	assert.Equal(t, []string{"https://imgs.gamejob.co.kr/backfill.png"}, repo.replacedImages[301])
 }
 
 func TestPersistCrawlResultsStoresPostingsAndCreatesRun(t *testing.T) {

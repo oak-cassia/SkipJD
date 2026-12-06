@@ -32,6 +32,7 @@ type Profile struct {
 	CareerSlack        *int     `yaml:"career_slack"`
 	PreferredCompanies []string `yaml:"preferred_companies"`
 	ExcludedCompanies  []string `yaml:"excluded_companies"`
+	ExcludedKeywords   []string `yaml:"excluded_keywords"`
 	ResumeFiles        []string `yaml:"resume_files"`
 	MinFitScore        *int     `yaml:"min_fit_score"`
 	TopN               int      `yaml:"top_n"`
@@ -107,6 +108,7 @@ func Load(path string) (*Profile, error) {
 	prof.DutyCodes = gamejob.NormalizeDutyCodes(prof.DutyCodes)
 	prof.PreferredCompanies = normalizeCompanyList(prof.PreferredCompanies)
 	prof.ExcludedCompanies = normalizeCompanyList(prof.ExcludedCompanies)
+	prof.ExcludedKeywords = normalizeKeywordList(prof.ExcludedKeywords)
 
 	baseDir := filepath.Dir(resolved)
 	resolvedResumes, err := resolvePaths(baseDir, prof.ResumeFiles)
@@ -115,7 +117,7 @@ func Load(path string) (*Profile, error) {
 	}
 	prof.ResumeFiles = resolvedResumes
 
-	if err := validate(&prof); err != nil {
+	if err = validate(&prof); err != nil {
 		return nil, fmt.Errorf("invalid profile %s: %w", resolved, err)
 	}
 
@@ -136,10 +138,10 @@ func WriteTemplate(path string, force bool) (bool, error) {
 		}
 	}
 
-	if err := os.MkdirAll(filepath.Dir(resolved), 0o755); err != nil {
+	if err = os.MkdirAll(filepath.Dir(resolved), 0o755); err != nil {
 		return false, fmt.Errorf("create profile dir: %w", err)
 	}
-	if err := os.WriteFile(resolved, []byte(templateYAML), 0o600); err != nil {
+	if err = os.WriteFile(resolved, []byte(templateYAML), 0o600); err != nil {
 		return false, fmt.Errorf("write profile template: %w", err)
 	}
 	return true, nil
@@ -178,6 +180,27 @@ func normalizeCompanyList(names []string) []string {
 	return out
 }
 
+func normalizeKeywordList(keywords []string) []string {
+	if len(keywords) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(keywords))
+	out := make([]string, 0, len(keywords))
+	for _, raw := range keywords {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		key := strings.ToLower(trimmed)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, trimmed)
+	}
+	return out
+}
+
 func resolvePaths(baseDir string, paths []string) ([]string, error) {
 	if len(paths) == 0 {
 		return nil, nil
@@ -206,10 +229,11 @@ const templateYAML = `# skipJD 사용자 프로필 설정 (~/.skipjd/profile.yam
 # 추천 메일을 받을 주소 (.env의 MAIL_TO가 비어 있으면 이 주소를 사용합니다)
 email: "you@example.com"
 
-# 관심 직무 코드 (게임잡 기준: 1=클라, 3=서버, 16=AI)
+# 관심 직무 코드 (게임잡 기준: 1=클라, 2=모바일, 16=서버, 3=AI)
 duty_codes:
   - 1
-  - 3
+  - 2
+  - 16
 
 # 본인 경력 연차 (신입은 0, 경력 필터를 끄려면 이 줄을 주석 처리)
 experience_years: 3
@@ -225,6 +249,17 @@ preferred_companies:
 
 # 제외 회사 (1차 필터에서 자동 제외)
 excluded_companies: []
+
+# 제외 키워드 (공고 제목·회사명에 포함되면 1차 필터에서 자동 제외 — 학원/비개발 직군 노이즈 차단)
+excluded_keywords:
+  - "학원"
+  - "부트캠프"
+  - "강사"
+  - "교육생"
+  - "원화"
+  - "모델러"
+  - "애니메이터"
+  - "리거"
 
 # 1-Pass 멀티모달 평가 시 참조할 이력서/포트폴리오 파일 경로 (.md, .txt, .pdf 등)
 resume_files:

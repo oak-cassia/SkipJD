@@ -26,6 +26,7 @@ var (
 type Options struct {
 	PreferredCompanies []string
 	ExcludedCompanies  []string
+	ExcludedKeywords   []string
 	ExperienceYears    *int
 	CareerSlack        int
 	MaxStaleDays       int
@@ -49,6 +50,7 @@ func Apply(postings []model.JobPosting, opts Options) []Candidate {
 
 	preferredSet := makeCompanySet(opts.PreferredCompanies)
 	excludedSet := makeCompanySet(opts.ExcludedCompanies)
+	excludedKeywords := normalizeLowerKeywords(opts.ExcludedKeywords)
 
 	preferred := make([]Candidate, 0)
 	regular := make([]Candidate, 0, len(postings))
@@ -58,6 +60,9 @@ func Apply(postings []model.JobPosting, opts Options) []Candidate {
 		normCompany := gamejob.NormalizeCompanyName(p.Company)
 
 		if _, excluded := excludedSet[normCompany]; excluded {
+			continue
+		}
+		if matchesAnyKeyword(p.Title, p.Company, excludedKeywords) {
 			continue
 		}
 		if exceedsExperience(p.MinExperienceYears, opts.ExperienceYears, opts.CareerSlack) {
@@ -133,6 +138,33 @@ func makeCompanySet(names []string) map[string]struct{} {
 		}
 	}
 	return set
+}
+
+func normalizeLowerKeywords(keywords []string) []string {
+	if len(keywords) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(keywords))
+	for _, kw := range keywords {
+		if lowered := strings.ToLower(strings.TrimSpace(kw)); lowered != "" {
+			out = append(out, lowered)
+		}
+	}
+	return out
+}
+
+func matchesAnyKeyword(title, company string, loweredKeywords []string) bool {
+	if len(loweredKeywords) == 0 {
+		return false
+	}
+	lowerTitle := strings.ToLower(title)
+	lowerCompany := strings.ToLower(company)
+	for _, kw := range loweredKeywords {
+		if strings.Contains(lowerTitle, kw) || strings.Contains(lowerCompany, kw) {
+			return true
+		}
+	}
+	return false
 }
 
 func isRollingClosingDate(s string) bool {

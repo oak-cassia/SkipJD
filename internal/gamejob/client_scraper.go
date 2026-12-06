@@ -32,13 +32,14 @@ const (
 	httpRetryBaseDelay    = 500 * time.Millisecond
 )
 
-// Duty codes are gamejob's job-category identifiers. These three form the
-// curated closed set the crawler iterates over and that user preferences
-// pick from.
+// Duty codes are gamejob's job-category identifiers (subCode on joblist).
+// These four form the curated closed set the crawler iterates over and that
+// user preferences pick from.
 const (
-	DutyClient = 1
-	DutyServer = 3
-	DutyAI     = 16
+	DutyClient = 1  // 게임개발(클라이언트)
+	DutyMobile = 2  // 게임개발(모바일)
+	DutyAI     = 3  // 게임AI 개발
+	DutyServer = 16 // 서버
 )
 
 // dutyCodeLabels maps each curated duty code to its Korean label. It is the
@@ -46,12 +47,13 @@ const (
 // it via DutyCodesHelp.
 var dutyCodeLabels = map[int]string{
 	DutyClient: "클라",
-	DutyServer: "서버",
+	DutyMobile: "모바일",
 	DutyAI:     "AI",
+	DutyServer: "서버",
 }
 
 // defaultDutyCodes is the curated duty-code set in crawl order.
-var defaultDutyCodes = []int{DutyClient, DutyServer, DutyAI}
+var defaultDutyCodes = []int{DutyClient, DutyMobile, DutyServer, DutyAI}
 
 var (
 	hoursAgoPattern           = regexp.MustCompile(`(\d+)\s*시간\s*전`)

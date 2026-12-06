@@ -130,9 +130,20 @@ func mergeDetails(primary, secondary DetailContent) DetailContent {
 	}
 	text.WriteString(secondary.TextContent)
 
+	seen := make(map[string]struct{}, len(primary.ImageURLs)+len(secondary.ImageURLs))
 	images := make([]string, 0, len(primary.ImageURLs)+len(secondary.ImageURLs))
-	images = append(images, primary.ImageURLs...)
-	images = append(images, secondary.ImageURLs...)
+	for _, img := range primary.ImageURLs {
+		if _, ok := seen[img]; !ok {
+			seen[img] = struct{}{}
+			images = append(images, img)
+		}
+	}
+	for _, img := range secondary.ImageURLs {
+		if _, ok := seen[img]; !ok {
+			seen[img] = struct{}{}
+			images = append(images, img)
+		}
+	}
 
 	return DetailContent{
 		TextContent: text.String(),
@@ -185,6 +196,7 @@ func (s *DetailScraper) fetchIframe(ctx context.Context, iframeURL string) (stri
 func ExtractDetail(doc *html.Node) DetailContent {
 	textBuilder := strings.Builder{}
 	images := make([]string, 0)
+	seenImage := make(map[string]struct{})
 	links := make([]string, 0)
 	seenLink := make(map[string]struct{})
 
@@ -199,7 +211,10 @@ func ExtractDetail(doc *html.Node) DetailContent {
 			textBuilder.WriteString(node.Data)
 		case isElement(node, "img"):
 			if src := absoluteImageSrc(node); src != "" && !isBlockedImage(node, src) {
-				images = append(images, src)
+				if _, exists := seenImage[src]; !exists {
+					seenImage[src] = struct{}{}
+					images = append(images, src)
+				}
 			}
 			return
 		case isElement(node, "a"):
@@ -212,8 +227,15 @@ func ExtractDetail(doc *html.Node) DetailContent {
 			}
 		case isElement(node, "script"), isElement(node, "style"):
 			return
-		case isElement(node, "br"), isElement(node, "p"), isElement(node, "div"), isElement(node, "tr"):
+		case isElement(node, "br"), isElement(node, "p"), isElement(node, "div"),
+			isElement(node, "tr"), isElement(node, "li"), isElement(node, "dt"),
+			isElement(node, "dd"), isElement(node, "hr"), isElement(node, "section"),
+			isElement(node, "article"), isElement(node, "h1"), isElement(node, "h2"),
+			isElement(node, "h3"), isElement(node, "h4"), isElement(node, "h5"),
+			isElement(node, "h6"):
 			textBuilder.WriteString("\n")
+		case isElement(node, "td"), isElement(node, "th"):
+			textBuilder.WriteString(" ")
 		}
 
 		for child := node.FirstChild; child != nil; child = child.NextSibling {

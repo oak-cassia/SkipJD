@@ -12,8 +12,10 @@ import (
 type crawlRunRepository interface {
 	CreateCrawlRun(ctx context.Context, crawlRun *model.CrawlRun) error
 	GetLatestFinishedAtBySource(ctx context.Context, source string) (*time.Time, error)
+	GetExistingSourceKeys(ctx context.Context, source string, sourceKeys []string) (map[string]struct{}, error)
 	UpsertJobPostings(ctx context.Context, postings []model.JobPosting, dutyCodesBySourceKey map[string][]int) error
 	GetJobPostingIDsBySourceKeys(ctx context.Context, source string, sourceKeys []string) (map[string]uint, error)
+	ListRecentPostingsMissingDetail(ctx context.Context, source string, since time.Time, limit int) ([]model.JobPosting, error)
 	UpsertJobPostingBodyHTML(ctx context.Context, jobPostingID uint, text string, readyForLLM bool) error
 	ReplaceJobPostingImages(ctx context.Context, jobPostingID uint, urls []string) error
 }
@@ -76,7 +78,6 @@ func (c *Crawler) persistPostingDetails(
 		}
 		detail := detailBySourceKey[sourceKey]
 
-		hasImages := len(detail.ImageURLs) > 0
 		if detail.TextContent != "" {
 			// Without a separate OCR worker, HTML text is immediately ready
 			// for 1-Pass multimodal evaluation alongside any attached images.
@@ -84,10 +85,11 @@ func (c *Crawler) persistPostingDetails(
 				return fmt.Errorf("upsert body for %s: %w", sourceKey, err)
 			}
 		}
-		if hasImages {
-			if err := c.crawlerRepository.ReplaceJobPostingImages(ctx, id, detail.ImageURLs); err != nil {
-				return fmt.Errorf("replace images for %s: %w", sourceKey, err)
-			}
+		// Always sync the image list (including clearing stale images when an
+		// updated posting switches to text-only). Failed/empty scrapes are
+		// excluded from detailBySourceKey upstream so existing rows stay safe.
+		if err := c.crawlerRepository.ReplaceJobPostingImages(ctx, id, detail.ImageURLs); err != nil {
+			return fmt.Errorf("replace images for %s: %w", sourceKey, err)
 		}
 	}
 

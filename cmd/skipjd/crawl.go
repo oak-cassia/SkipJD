@@ -20,6 +20,7 @@ func runCrawl(args []string) error {
 	httpTimeout := fs.Duration("http-timeout", 15*time.Second, "per-attempt HTTP timeout")
 	deadline := fs.Duration("deadline", 0, "max duration for the crawl batch (0 = no deadline)")
 	printJSON := fs.Bool("print-json", false, "write crawled posting list JSON to stdout")
+	noBackfill := fs.Bool("no-backfill", false, "skip backfilling recent postings with missing details")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -66,6 +67,14 @@ func runCrawl(args []string) error {
 	start := time.Now()
 	if err := c.Run(ctx); err != nil {
 		return fmt.Errorf("run crawler: %w", err)
+	}
+	if !*noBackfill {
+		backfilled, backfillErr := c.BackfillMissingDetails(ctx, time.Now().AddDate(0, 0, -14), 50)
+		if backfillErr != nil {
+			log.Printf("WARN backfill missing details failed: %v", backfillErr)
+		} else if backfilled > 0 {
+			log.Printf("backfilled missing details: %d posting(s)", backfilled)
+		}
 	}
 	log.Printf("crawl completed in %s", time.Since(start).Round(time.Millisecond))
 	return nil

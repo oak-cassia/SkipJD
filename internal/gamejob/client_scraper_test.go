@@ -102,8 +102,8 @@ func TestNormalizeCompanyName(t *testing.T) {
 }
 
 func TestNormalizeDutyCodesDeduplicatesAndOrdersCodes(t *testing.T) {
-	assert.Equal(t, []int{1, 3, 16}, NormalizeDutyCodes([]int{16, 1, 3, 1}))
-	assert.Equal(t, []int{3}, NormalizeDutyCodes([]int{3, 3}))
+	assert.Equal(t, []int{1, 2, 16, 3}, NormalizeDutyCodes([]int{3, 1, 16, 2, 1}))
+	assert.Equal(t, []int{16}, NormalizeDutyCodes([]int{16, 16}))
 }
 
 func TestScrapeStopsAtCutoffCallback(t *testing.T) {
@@ -128,7 +128,7 @@ func TestScrapeStopsAtCutoffCallback(t *testing.T) {
 			requestedTargets = append(requestedTargets, dutyCode+":"+page)
 
 			switch dutyCode + ":" + page {
-			case "1:1", "3:1", "16:1":
+			case "1:1", "2:1", "16:1", "3:1":
 				return htmlResponse(r, buildListPageHTML(1, []testListRow{
 					{
 						company:     "크니브스튜디오",
@@ -147,7 +147,7 @@ func TestScrapeStopsAtCutoffCallback(t *testing.T) {
 						modifyText:  "1일 전 수정",
 					},
 				}, true)), nil
-			case "1:2", "3:2", "16:2":
+			case "1:2", "2:2", "16:2", "3:2":
 				return htmlResponse(r, buildListPageHTML(2, []testListRow{
 					{
 						company:     "에피드게임즈",
@@ -188,18 +188,21 @@ func TestScrapeStopsAtCutoffCallback(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	assert.Equal(t, []string{"1:1", "1:2", "3:1", "3:2", "16:1", "16:2"}, requestedTargets)
-	require.Len(t, postings, 9)
+	assert.Equal(t, []string{"1:1", "1:2", "2:1", "2:2", "16:1", "16:2", "3:1", "3:2"}, requestedTargets)
+	require.Len(t, postings, 12)
 	assert.True(t, slices.Equal([]string{
 		"Posting 1-1",
 		"Posting 1-2",
 		"Posting 1-3",
-		"Posting 3-1",
-		"Posting 3-2",
-		"Posting 3-3",
+		"Posting 2-1",
+		"Posting 2-2",
+		"Posting 2-3",
 		"Posting 16-1",
 		"Posting 16-2",
 		"Posting 16-3",
+		"Posting 3-1",
+		"Posting 3-2",
+		"Posting 3-3",
 	}, []string{
 		postings[0].Title,
 		postings[1].Title,
@@ -210,6 +213,9 @@ func TestScrapeStopsAtCutoffCallback(t *testing.T) {
 		postings[6].Title,
 		postings[7].Title,
 		postings[8].Title,
+		postings[9].Title,
+		postings[10].Title,
+		postings[11].Title,
 	}))
 	assert.Equal(t, "https://www.gamejob.co.kr/Recruit/GI_Read/View?GI_No=1001", postings[0].SourceKey)
 	assert.Equal(t, 1, postings[0].DutyCode)
@@ -221,8 +227,9 @@ func TestScrapeStopsAtCutoffCallback(t *testing.T) {
 	assert.Equal(t, "https://www.gamejob.co.kr/Recruit/GI_Read/View?GI_No=2758681", postings[1].URL)
 	assert.Equal(t, "2026-04-04", postings[2].ObservedDate.Format("2006-01-02"))
 	assert.Equal(t, 1, postings[2].DutyCode)
-	assert.Equal(t, 3, postings[3].DutyCode)
+	assert.Equal(t, 2, postings[3].DutyCode)
 	assert.Equal(t, 16, postings[6].DutyCode)
+	assert.Equal(t, 3, postings[9].DutyCode)
 }
 
 func TestScrapeStopsAtDefaultMaxPages(t *testing.T) {
@@ -260,11 +267,12 @@ func TestScrapeStopsAtDefaultMaxPages(t *testing.T) {
 
 	require.Len(t, requestedTargets, len(defaultDutyCodes)*DefaultMaxPages)
 	assert.Equal(t, "1:1", requestedTargets[0])
-	assert.Equal(t, "16:10", requestedTargets[len(requestedTargets)-1])
+	assert.Equal(t, "3:10", requestedTargets[len(requestedTargets)-1])
 	assert.Len(t, postings, len(defaultDutyCodes)*DefaultMaxPages)
 	assert.Equal(t, 1, postings[0].DutyCode)
-	assert.Equal(t, 3, postings[10].DutyCode)
+	assert.Equal(t, 2, postings[10].DutyCode)
 	assert.Equal(t, 16, postings[20].DutyCode)
+	assert.Equal(t, 3, postings[30].DutyCode)
 }
 
 func TestScrapeStopsOnEmptyPage(t *testing.T) {
@@ -284,7 +292,7 @@ func TestScrapeStopsOnEmptyPage(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	assert.Equal(t, []string{"1:1", "3:1", "16:1"}, requestedTargets)
+	assert.Equal(t, []string{"1:1", "2:1", "16:1", "3:1"}, requestedTargets)
 	assert.Empty(t, postings)
 }
 
@@ -313,14 +321,16 @@ func TestScrapeStopsWhenPaginationEnds(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	assert.Equal(t, []string{"1:1", "3:1", "16:1"}, requestedTargets)
-	require.Len(t, postings, 3)
+	assert.Equal(t, []string{"1:1", "2:1", "16:1", "3:1"}, requestedTargets)
+	require.Len(t, postings, 4)
 	assert.Equal(t, "Only page 1", postings[0].Title)
-	assert.Equal(t, "Only page 3", postings[1].Title)
+	assert.Equal(t, "Only page 2", postings[1].Title)
 	assert.Equal(t, "Only page 16", postings[2].Title)
+	assert.Equal(t, "Only page 3", postings[3].Title)
 	assert.Equal(t, 1, postings[0].DutyCode)
-	assert.Equal(t, 3, postings[1].DutyCode)
+	assert.Equal(t, 2, postings[1].DutyCode)
 	assert.Equal(t, 16, postings[2].DutyCode)
+	assert.Equal(t, 3, postings[3].DutyCode)
 }
 
 func TestScrapeWithoutStopContinuesPastOlderRows(t *testing.T) {
@@ -333,7 +343,7 @@ func TestScrapeWithoutStopContinuesPastOlderRows(t *testing.T) {
 			requestedTargets = append(requestedTargets, dutyCode+":"+page)
 
 			switch dutyCode + ":" + page {
-			case "1:1", "3:1", "16:1":
+			case "1:1", "2:1", "16:1", "3:1":
 				return htmlResponse(r, buildListPageHTML(1, []testListRow{{
 					company:     "에피드게임즈",
 					title:       "Old but still collected " + dutyCode,
@@ -342,7 +352,7 @@ func TestScrapeWithoutStopContinuesPastOlderRows(t *testing.T) {
 					closingDate: "채용시",
 					modifyText:  "03/30(월) 등록",
 				}}, true)), nil
-			case "1:2", "3:2", "16:2":
+			case "1:2", "2:2", "16:2", "3:2":
 				return htmlResponse(r, buildListPageHTML(2, []testListRow{{
 					company:     "에피드게임즈",
 					title:       "Second page " + dutyCode,
@@ -369,17 +379,20 @@ func TestScrapeWithoutStopContinuesPastOlderRows(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	assert.Equal(t, []string{"1:1", "1:2", "3:1", "3:2", "16:1", "16:2"}, requestedTargets)
-	require.Len(t, postings, 6)
+	assert.Equal(t, []string{"1:1", "1:2", "2:1", "2:2", "16:1", "16:2", "3:1", "3:2"}, requestedTargets)
+	require.Len(t, postings, 8)
 	assert.Equal(t, "Old but still collected 1", postings[0].Title)
 	assert.Equal(t, "Second page 1", postings[1].Title)
-	assert.Equal(t, "Old but still collected 3", postings[2].Title)
-	assert.Equal(t, "Second page 3", postings[3].Title)
+	assert.Equal(t, "Old but still collected 2", postings[2].Title)
+	assert.Equal(t, "Second page 2", postings[3].Title)
 	assert.Equal(t, "Old but still collected 16", postings[4].Title)
 	assert.Equal(t, "Second page 16", postings[5].Title)
+	assert.Equal(t, "Old but still collected 3", postings[6].Title)
+	assert.Equal(t, "Second page 3", postings[7].Title)
 	assert.Equal(t, 1, postings[0].DutyCode)
-	assert.Equal(t, 3, postings[2].DutyCode)
+	assert.Equal(t, 2, postings[2].DutyCode)
 	assert.Equal(t, 16, postings[4].DutyCode)
+	assert.Equal(t, 3, postings[6].DutyCode)
 }
 
 func TestParseObservedDateReturnsErrorForUnsupportedModifyText(t *testing.T) {

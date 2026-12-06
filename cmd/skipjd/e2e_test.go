@@ -88,8 +88,32 @@ func TestCLIInitPendingNotifyDryRunAndMarkSeenFlow(t *testing.T) {
 	require.Equal(t, 1, pendingOut.Total)
 	assert.Equal(t, id1, pendingOut.Postings[0].ID)
 	assert.True(t, pendingOut.Postings[0].IsPreferredCompany)
+	assert.True(t, pendingOut.Postings[0].NeedsImageReview)
 	assert.Equal(t, "Unity C# 클라이언트 개발자 모집", pendingOut.Postings[0].BodyText)
 	assert.Equal(t, []string{"https://imgs.gamejob.co.kr/poster.png"}, pendingOut.Postings[0].ImageURLs)
+
+	// status reports current DB and pending counts.
+	statusOut := captureStdout(t, func() {
+		require.NoError(t, dispatch([]string{"status"}))
+	})
+	assert.Contains(t, string(statusOut), "postings   : 2 total")
+	assert.Contains(t, string(statusOut), "pending    : 1 candidate(s) (preferred=1)")
+
+	// show prints posting metadata and body text.
+	showOut := captureStdout(t, func() {
+		require.NoError(t, dispatch([]string{"show", strconv.FormatUint(uint64(id1), 10)}))
+	})
+	assert.Contains(t, string(showOut), "Unity Client Developer")
+	assert.Contains(t, string(showOut), "Unity C# 클라이언트 개발자 모집")
+
+	// schedule renders valid launchd plist with configured hour/minute.
+	plistPath := filepath.Join(homeDir, "com.skipjd.crawl.plist")
+	require.NoError(t, dispatch([]string{"schedule", "--hour", "9", "--minute", "15", "--binary", "/usr/local/bin/skipjd", "--out", plistPath}))
+	plistBytes, err := os.ReadFile(plistPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(plistBytes), "<string>/usr/local/bin/skipjd</string>")
+	assert.Contains(t, string(plistBytes), "<integer>9</integer>")
+	assert.Contains(t, string(plistBytes), "<integer>15</integer>")
 
 	// 4. notify --dry-run --html-out renders HTML preview without mutating notification log.
 	evalPath := filepath.Join(homeDir, "eval.json")
@@ -117,7 +141,12 @@ func TestCLIInitPendingNotifyDryRunAndMarkSeenFlow(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(htmlBytes), "Unity Client Developer")
 
-	// 5. mark-seen removes id1 from future pending output.
+	// 5. mark-seen removes id1 from future pending output, and prune cleans its cached image.
+	cacheDir := filepath.Join(homeDir, "cache", "images")
+	require.NoError(t, os.MkdirAll(cacheDir, 0o755))
+	cachedImg := filepath.Join(cacheDir, strconv.FormatUint(uint64(id1), 10)+"_0.png")
+	require.NoError(t, os.WriteFile(cachedImg, []byte("png"), 0o600))
+
 	require.NoError(t, dispatch([]string{"mark-seen", strconv.FormatUint(uint64(id1), 10)}))
 
 	outBytes2 := captureStdout(t, func() {
@@ -126,6 +155,12 @@ func TestCLIInitPendingNotifyDryRunAndMarkSeenFlow(t *testing.T) {
 	var pendingOut2 eval.PendingOutput
 	require.NoError(t, json.Unmarshal(outBytes2, &pendingOut2))
 	assert.Equal(t, 0, pendingOut2.Total)
+
+	pruneOut := captureStdout(t, func() {
+		require.NoError(t, dispatch([]string{"prune"}))
+	})
+	assert.Contains(t, string(pruneOut), "removed=1")
+	assert.NoFileExists(t, cachedImg)
 }
 
 func captureStdout(t *testing.T, fn func()) []byte {

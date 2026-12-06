@@ -1,5 +1,5 @@
 // Package media downloads and caches job-posting images safely for 1-Pass
-// multimodal evaluation.
+// multimodal evaluation, with SSRF protection, size limits, and signature checks.
 package media
 
 import (
@@ -11,6 +11,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -24,11 +25,12 @@ import (
 const (
 	browserUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " +
 		"AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
-	defaultAllowedHost = "gamejob.co.kr"
-	refererURL         = "https://www.gamejob.co.kr/"
+	gamejobReferer     = "https://www.gamejob.co.kr/"
 	downloadTimeout    = 15 * time.Second
 	httpRetryAttempts  = 3
 	httpRetryBaseDelay = 500 * time.Millisecond
+	maxImageBytes      = 15 << 20 // 15 MiB
+	maxRedirects       = 5
 )
 
 type imageMagic struct {
@@ -48,8 +50,9 @@ var imageMagics = []imageMagic{
 }
 
 var (
-	errHostNotAllowed = errors.New("host not allowed")
-	errNotImage       = errors.New("response is not an image")
+	errURLNotAllowed = errors.New("image url not allowed")
+	errNotImage      = errors.New("response is not an image")
+	errImageTooLarge = errors.New("image exceeds size limit")
 )
 
 type statusErr struct {
@@ -59,31 +62,54 @@ type statusErr struct {
 
 func (e statusErr) Error() string { return e.msg }
 
-// Downloader fetches job-posting images from allowed hosts and caches them on disk.
+// Downloader fetches job-posting images from public HTTP(S) hosts and caches
+// them on disk while blocking private/loopback SSRF targets.
 type Downloader struct {
-	client       *http.Client
-	allowedHosts []string
-	logf         func(string, ...any)
+	client *http.Client
+	logf   func(string, ...any)
 }
 
-// NewDownloader returns a Downloader restricted to gamejob.co.kr hosts.
+// NewDownloader returns a Downloader configured with SSRF-safe dialing and
+// redirect validation.
 func NewDownloader() *Downloader {
+	baseTransport, ok := http.DefaultTransport.(*http.Transport)
+	var transport *http.Transport
+	if ok {
+		transport = baseTransport.Clone()
+	} else {
+		transport = &http.Transport{}
+	}
+	dialer := &net.Dialer{
+		Timeout:   10 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}
+	transport.DialContext = safeDialContext(dialer)
+
+	client := &http.Client{
+		Transport: transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= maxRedirects {
+				return errors.New("stopped after too many redirects")
+			}
+			return validateImageURL(req.URL)
+		},
+	}
+
 	return &Downloader{
-		client:       http.DefaultClient,
-		allowedHosts: []string{defaultAllowedHost},
-		logf:         log.Printf,
+		client: client,
+		logf:   log.Printf,
 	}
 }
 
 // Download fetches raw image bytes and a detected file extension (e.g. ".png")
-// from rawURL after validating the host, status code, and image signature.
+// from rawURL after validating the URL, status code, size cap, and signature.
 func (d *Downloader) Download(ctx context.Context, rawURL string) ([]byte, string, error) {
-	allowed, err := d.hostAllowed(rawURL)
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("parse url: %w", err)
 	}
-	if !allowed {
-		return nil, "", fmt.Errorf("%w: %s", errHostNotAllowed, rawURL)
+	if err = validateImageURL(parsed); err != nil {
+		return nil, "", err
 	}
 
 	var payload []byte
@@ -94,13 +120,15 @@ func (d *Downloader) Download(ctx context.Context, rawURL string) ([]byte, strin
 			reqCtx, cancel := context.WithTimeout(attemptCtx, downloadTimeout)
 			defer cancel()
 
-			req, reqErr := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
+			req, reqErr := http.NewRequestWithContext(reqCtx, http.MethodGet, parsed.String(), nil)
 			if reqErr != nil {
 				return fmt.Errorf("build request: %w", reqErr)
 			}
 			req.Header.Set("User-Agent", browserUserAgent)
 			req.Header.Set("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
-			req.Header.Set("Referer", refererURL)
+			if needsGamejobReferer(parsed.Hostname()) {
+				req.Header.Set("Referer", gamejobReferer)
+			}
 
 			resp, doErr := d.client.Do(req)
 			if doErr != nil {
@@ -112,9 +140,12 @@ func (d *Downloader) Download(ctx context.Context, rawURL string) ([]byte, strin
 				return statusErr{status: resp.StatusCode, msg: "status " + strconv.Itoa(resp.StatusCode)}
 			}
 
-			bodyBytes, readErr := io.ReadAll(resp.Body)
+			bodyBytes, readErr := io.ReadAll(io.LimitReader(resp.Body, maxImageBytes+1))
 			if readErr != nil {
 				return fmt.Errorf("read body: %w", readErr)
+			}
+			if len(bodyBytes) > maxImageBytes {
+				return fmt.Errorf("%w: >%d bytes", errImageTooLarge, maxImageBytes)
 			}
 
 			detectedExt := detectImageExt(bodyBytes, resp.Header.Get("Content-Type"))
@@ -171,19 +202,83 @@ func (d *Downloader) CachePostingImages(ctx context.Context, cacheDir string, po
 	return paths
 }
 
-func (d *Downloader) hostAllowed(rawURL string) (bool, error) {
-	parsed, err := url.Parse(rawURL)
-	if err != nil {
-		return false, fmt.Errorf("parse url: %w", err)
+func validateImageURL(u *url.URL) error {
+	if u == nil {
+		return fmt.Errorf("%w: nil url", errURLNotAllowed)
 	}
-	host := strings.ToLower(parsed.Hostname())
-	for _, suffix := range d.allowedHosts {
-		s := strings.ToLower(suffix)
-		if host == s || strings.HasSuffix(host, "."+s) {
-			return true, nil
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return fmt.Errorf("%w: scheme %q", errURLNotAllowed, u.Scheme)
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") ||
+		strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return fmt.Errorf("%w: host %q", errURLNotAllowed, host)
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if !isPublicIP(ip) {
+			return fmt.Errorf("%w: non-public ip %s", errURLNotAllowed, host)
 		}
 	}
-	return false, nil
+	return nil
+}
+
+func safeDialContext(dialer *net.Dialer) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, fmt.Errorf("split host port: %w", err)
+		}
+
+		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		if err != nil {
+			return nil, fmt.Errorf("resolve host %s: %w", host, err)
+		}
+		if len(ips) == 0 {
+			return nil, fmt.Errorf("%w: no ips resolved for %s", errURLNotAllowed, host)
+		}
+
+		for _, ip := range ips {
+			if !isPublicIP(ip) {
+				return nil, fmt.Errorf("%w: host %s resolved to non-public ip %s", errURLNotAllowed, host, ip)
+			}
+		}
+
+		var lastErr error
+		for _, ip := range ips {
+			conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
+			if dialErr == nil {
+				return conn, nil
+			}
+			lastErr = dialErr
+		}
+		return nil, lastErr
+	}
+}
+
+func isPublicIP(ip netip.Addr) bool {
+	u := ip.Unmap()
+	if !u.IsValid() {
+		return false
+	}
+	if u.IsLoopback() || u.IsPrivate() || u.IsLinkLocalUnicast() ||
+		u.IsLinkLocalMulticast() || u.IsMulticast() || u.IsUnspecified() {
+		return false
+	}
+	// Carrier-grade NAT (100.64.0.0/10) is also non-public.
+	if u.Is4() {
+		b := u.As4()
+		if b[0] == 100 && b[1] >= 64 && b[1] <= 127 {
+			return false
+		}
+	}
+	return true
+}
+
+func needsGamejobReferer(host string) bool {
+	h := strings.ToLower(host)
+	return h == "gamejob.co.kr" || strings.HasSuffix(h, ".gamejob.co.kr") ||
+		h == "jobkorea.co.kr" || strings.HasSuffix(h, ".jobkorea.co.kr")
 }
 
 func detectImageExt(payload []byte, contentTypeHeader string) string {
@@ -232,7 +327,7 @@ func isRetryableImageHTTP(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, errHostNotAllowed) || errors.Is(err, errNotImage) {
+	if errors.Is(err, errURLNotAllowed) || errors.Is(err, errNotImage) || errors.Is(err, errImageTooLarge) {
 		return false
 	}
 	var s statusErr

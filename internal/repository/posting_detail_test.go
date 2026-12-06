@@ -82,4 +82,23 @@ func TestBatchPostingDetailLookups(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []int{1, 16}, duties[id1])
 	assert.Equal(t, []int{3}, duties[id2])
+
+	// Add a third posting with neither body nor images; verify backfill query finds only it.
+	require.NoError(t, repo.UpsertJobPostings(ctx, []model.JobPosting{
+		{
+			Source:      "browser_agent",
+			SourceKey:   "k3",
+			Title:       "Missing Detail Posting",
+			Company:     "Indie",
+			URL:         "https://www.gamejob.co.kr/Recruit/GI_Read/View?GI_No=3",
+			ClosingDate: "채용시",
+			FirstSeenAt: now,
+			LastSeenAt:  now,
+		},
+	}, map[string][]int{"k3": {1}}))
+
+	missing, err := repo.ListRecentPostingsMissingDetail(ctx, "browser_agent", now.AddDate(0, 0, -7), 10)
+	require.NoError(t, err)
+	require.Len(t, missing, 1)
+	assert.Equal(t, "k3", missing[0].SourceKey)
 }
